@@ -83,14 +83,20 @@ export function ModelField({ id, value, onChange, providerSelect = false }: {
   }
   const models = catalog?.groups.find(group => group.id === current.provider.trim())?.models ?? []
   const efforts = models.find(model => model.id === current.model.trim())?.reasoning?.efforts ?? []
-  const fallback = catalog?.default
+  const selected = value ?? catalog?.default
+  const selectedModel = catalog?.groups.find(group => group.id === selected?.provider)?.models.find(model => model.id === selected?.model)
+  const selectedEffort = selectedModel?.reasoning?.efforts.find(effort => effort.id === selected?.reasoningEffort)?.name
+    ?? selected?.reasoningEffort
+  const summary = selected?.provider && selected.model
+    ? t(value ? 'configuredModel' : 'defaultModel', { model: `${selected.provider} / ${selectedModel?.name ?? selected.model}${selectedEffort
+      ? ` · ${selectedEffort}` : ''}` })
+    : t(value ? 'modelChoose' : 'defaultModelUnavailable')
   const input = (name: keyof typeof current, label: string, placeholder: string) => <Field label={label}>
     <Input list={`${id}-${name}s`} spellCheck={false} placeholder={placeholder} value={current[name]}
       onChange={event => set({ [name]: event.target.value })} />
   </Field>
   return <div className="dt-model">
-    <Hint>{fallback ? t('defaultModel', { model: `${fallback.provider} / ${fallback.model}${fallback.reasoningEffort
-      ? ` · ${fallback.reasoningEffort}` : ''}` }) : t('defaultModelUnavailable')}</Hint>
+    <Hint>{summary}</Hint>
     {error && <p className="dt-error">{t(providerSelect ? 'modelProviderCatalogError' : 'modelCatalogError', { error })}</p>}
     <div className="dt-grid3">
       {providerSelect ? <Field label={t('modelProvider')}>

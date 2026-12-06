@@ -61,6 +61,7 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await type(workerProvider as HTMLInputElement, 'worker-provider'); await type(workerModel as HTMLInputElement,
     'worker-model'); await type(effort as HTMLInputElement, 'high')
   expect([...document.querySelectorAll('#dt-worker-model-efforts option')].map(option => option.getAttribute('value'))).toEqual(['high'])
+  expect(document.querySelector('.dt-model .dt-hint')?.textContent).toBe('当前配置：worker-provider / Worker model · High')
   await click(zh.save)
   expect(server.settings.executor).toEqual({ harness: 'dsh', maxWorkers: 5, directory: '/srv/work',
     prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
@@ -78,6 +79,7 @@ it('preserves an unavailable saved Eval provider and allows returning to the inh
   expect(provider.tagName).toBe('SELECT')
   expect(provider.value).toBe('previous-provider')
   expect([...provider.options].map(option => option.value)).toEqual(['', 'previous-provider', 'worker-provider'])
+  expect(document.querySelector('.dt-model .dt-hint')?.textContent).toBe('当前配置：previous-provider / previous-model')
   await type(field<HTMLInputElement>(zh.evalTimeout), '180')
   await click(zh.save)
   expect(server.settings.eval.model).toEqual({ provider: 'previous-provider', model: 'previous-model' })
@@ -99,6 +101,7 @@ it('keeps the saved Eval provider visible when its catalog fails, without promis
   expect(provider.value).toBe('previous-provider')
   expect([...provider.options].map(option => option.value)).toEqual(['', 'previous-provider'])
   expect(document.querySelector('.dt-model .dt-error')?.textContent).toContain('无法加载服务商列表')
+  expect(document.querySelector('.dt-model .dt-hint')?.textContent).toBe('当前配置：previous-provider / previous-model')
   await type(provider, '')
   await type(field<HTMLSelectElement>(zh.modelName), '')
   await click(zh.save)
@@ -191,8 +194,21 @@ it('lists the settings groups stages first, opens each stage\'s group from its s
   expect(document.querySelector('.dt-settings-link[aria-current="page"]')?.textContent).toBe(zh['promptPart.runtime/work'])
 })
 
+it.each([true, false])('shows the inherited DSH model only when no role model is configured (default available: %s)', async available => {
+  server.models = { default: { provider: 'host', model: 'default', reasoningEffort: 'high' },
+    routableProviders: [], failures: [], groups: [] }
+  if (!available) {
+    const fetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.endsWith('/models')
+      ? Promise.reject(new Error('catalog offline')) : fetch(url, init))
+  }
+  await mount(); await click(zh['tab.eval']); await click(find(zh['tab.settings'], '.dt-status-head button'))
+  expect(document.querySelector('.dt-model .dt-hint')?.textContent).toBe(available
+    ? '继承 DSH 默认：host / default · high' : 'DSH 默认模型暂不可用')
+})
+
 it('resets Eval model and reasoning on provider changes and offers only the selected model’s supported efforts', async () => {
-  server.models = { default: { provider: 'a', model: 'deep' }, routableProviders: [], failures: [], groups: [
+  server.models = { default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [], groups: [
     { id: 'a', name: 'Provider A', models: [{ id: 'deep', name: 'Deep', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] },
     { id: 'b', name: 'Provider B', models: [{ id: 'fast', name: 'Fast' }, { id: 'small', name: 'Small', reasoning: { efforts: [{ id: 'low', name: 'Low' }] } }] },
   ] }
@@ -201,16 +217,22 @@ it('resets Eval model and reasoning on provider changes and offers only the sele
   const provider = field<HTMLSelectElement>(zh.modelProvider), model = field<HTMLSelectElement>(zh.modelName), effort = field<HTMLSelectElement>(zh.modelEffort)
   expect([provider.tagName, model.tagName, effort.tagName]).toEqual(['SELECT', 'SELECT', 'SELECT'])
   expect(effort.value).toBe('high')
+  const summary = () => document.querySelector('.dt-model .dt-hint')?.textContent
+  expect(summary()).toBe('当前配置：a / Deep · High')
   await type(provider, 'b')
+  expect(summary()).toBe('请选择模型')
   expect(model.value).toBe(''); expect(model.validity.valueMissing).toBe(true); expect(effort.value).toBe('')
   expect([...model.options].map(option => option.value)).toEqual(['', 'fast', 'small'])
   expect(effort.disabled).toBe(true)
   await type(model, 'small'); expect(effort.disabled).toBe(false)
   expect([...effort.options].map(option => option.value)).toEqual(['', 'low'])
-  await type(effort, 'low'); await click(zh.save)
+  await type(effort, 'low')
+  expect(summary()).toBe('当前配置：b / Small · Low')
+  await click(zh.save)
   expect(server.settings.eval.model).toEqual({ provider: 'b', model: 'small', reasoningEffort: 'low' })
   await type(model, 'fast'); expect(effort.value).toBe(''); expect(effort.disabled).toBe(true)
   await click(zh.save); expect(server.settings.eval.model).toEqual({ provider: 'b', model: 'fast' })
   await type(provider, ''); expect(model.value).toBe(''); expect(model.disabled).toBe(true)
+  expect(summary()).toBe('继承 DSH 默认：host / default')
   await click(zh.save); expect(server.settings.eval.model).toBeNull()
 })
