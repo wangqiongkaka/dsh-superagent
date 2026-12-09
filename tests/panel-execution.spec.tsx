@@ -11,22 +11,26 @@ it('keeps per-Harness model, effort and fast choices through switching and reloa
   at({ page: 'settings', query: { group: 'execution' } })
   await mount()
   const select = (label: string, value: string) => type(field<HTMLSelectElement>(label), value)
-  await click('Codex')
+  const check = (name: string) => click(find(name, '[role="checkbox"]'))
+  await check('Codex')
+  await check('DSH 原生')
   await select(zh.modelName, 'codex-deep')
   await select(zh.modelEffort, 'high')
   await select(zh.harnessFast, 'true')
-  await click('Claude Code')
+  await check('Claude Code')
   expect(field<HTMLSelectElement>(zh.modelName).value).toBe('')
   await select(zh.modelName, 'claude-code-small')
   expect([...field<HTMLSelectElement>(zh.modelEffort).options].map(option => option.value)).toEqual(['', 'low'])
   await select(zh.harnessFast, 'false')
-  await click('Codex')
+  // Both Codex and Claude Code are checked; switch model tabs without unchecking either.
+  await click(find('Codex', '[role="tab"]'))
   expect(field<HTMLSelectElement>(zh.modelEffort).value).toBe('high')
   expect(field<HTMLSelectElement>(zh.harnessFast).value).toBe('true')
   await select(zh.modelName, 'codex-small')
   expect(field<HTMLSelectElement>(zh.modelEffort).value).toBe('')
   await select(zh.modelEffort, 'low')
   await click(zh.save)
+  expect(server.settings.executor.harnesses).toEqual(['codex', 'claude-code'])
   expect(server.settings.executor.harnessModels).toEqual({ codex: { model: 'codex-small', thinking: 'low', fast: true },
     'claude-code': { model: 'claude-code-small', fast: false } })
   await remount()
@@ -34,32 +38,49 @@ it('keeps per-Harness model, effort and fast choices through switching and reloa
   expect(field<HTMLSelectElement>(zh.modelEffort).value).toBe('low')
   expect(field<HTMLSelectElement>(zh.harnessFast).value).toBe('true')
 })
-it('selects the worker Harness without changing the main Session and saves it with Execution settings', async () => {
+it('supports selecting single or multiple worker Harnesses, prevents clearing the last one, and shows live load badges', async () => {
+  server.harnessLoads = {
+    codex: { running: 2, queued: 0, throttled: 0, waiting: 0, recent: 0, score: 6 },
+    'claude-code': { running: 0, queued: 1, throttled: 0, waiting: 0, recent: 0, score: 2 },
+  }
   at({ page: 'settings', query: { group: 'execution' } })
   await mount()
-  await click('Codex')
+  const checkbox = (name: string) => all(`[role=group][aria-label="${zh.executorHarness}"] [role=checkbox]`)
+    .find(item => item.textContent?.includes(name))!
+  // Cannot uncheck the only remaining Harness.
+  expect(checkbox('DSH 原生').getAttribute('aria-checked')).toBe('true')
+  expect(checkbox('DSH 原生').getAttribute('aria-disabled')).toBe('true')
+  await click(checkbox('DSH 原生'))
+  expect(checkbox('DSH 原生').getAttribute('aria-checked')).toBe('true')
+  // Live load badges appear only for busy Harnesses.
+  expect(checkbox('Codex').textContent).toContain('忙 2')
+  expect(checkbox('Claude Code').textContent).toContain('排队 1')
+  // Check Codex alongside DSH -> multi-select hint appears and saves both.
+  await click(checkbox('Codex'))
+  expect(text()).toContain('已勾选 2 个 Harness')
   expect(text()).toContain(zh.externalHarnessHint)
-  expect(text()).not.toContain(zh.executorModelHint)
+  await click(zh.save)
+  expect(server.settings.executor.harnesses).toEqual(['dsh', 'codex'])
+  expect(server.settings.executor.harness).toBe('dsh')
+  // Uncheck DSH -> single Codex selection omits `harnesses`.
+  await click(checkbox('DSH 原生'))
   await click(zh.save)
   expect(server.settings.executor.harness).toBe('codex')
-  await click('Claude Code')
-  await click(zh.save)
-  expect(server.settings.executor.harness).toBe('claude-code')
+  expect(server.settings.executor.harnesses).toBeUndefined()
 })
 it('offers the Harnesses the Provider lists, and keeps a saved one it no longer offers visible', async () => {
   server.harnesses = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'gemini', label: 'Gemini' }]
   server.settings.executor.harness = 'codex'
   at({ page: 'settings', query: { group: 'execution' } })
   await mount()
-  const list = document.querySelector<HTMLElement>(`[role=tablist][aria-label="${zh.executorHarness}"]`)!
-  expect(list.classList.contains('dt-segmented-wrap')).toBe(true)
-  expect(list.style.gridTemplateColumns).toBe('')
-  const tabs = () => all(`[role=tablist][aria-label="${zh.executorHarness}"] [role=tab]`).map(item => item.textContent)
-  expect(tabs()).toEqual(['DSH 原生', 'Gemini', 'codex（不可用）'])
-  await click('Gemini')
+  const boxes = () => all(`[role=group][aria-label="${zh.executorHarness}"] [role=checkbox]`).map(item => item.textContent)
+  expect(boxes()).toEqual(['DSH 原生', 'Gemini', 'codex（不可用）'])
+  await click(find('Gemini', '[role="checkbox"]'))
+  await click(find('codex（不可用）', '[role="checkbox"]'))
   await click(zh.save)
   expect(server.settings.executor.harness).toBe('gemini')
-  expect(tabs()).toEqual(['DSH 原生', 'Gemini'])
+  expect(server.settings.executor.harnesses).toBeUndefined()
+  expect(boxes()).toEqual(['DSH 原生', 'Gemini'])
 })
 it('shows a clear Harness catalog error without promising manual provider input when loading fails', async () => {
   const original = globalThis.fetch
@@ -71,7 +92,7 @@ it('shows a clear Harness catalog error without promising manual provider input 
       { id: 'antigravity', label: 'Antigravity' }, { id: 'reclaude', label: 'Reclaude' }]
     at({ page: 'settings', query: { group: 'execution' } })
     await mount()
-    await click('Antigravity')
+    await click(find('Antigravity', '[role="checkbox"]'))
     const alert = document.querySelector('.dt-model [role="alert"]')?.textContent ?? ''
     expect(alert).toContain('无法加载该 Harness 的模型列表')
     expect(alert).toContain('Provider offline')

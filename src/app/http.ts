@@ -37,7 +37,7 @@ export interface HttpHost {
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'models' | 'harnesses'>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
-  readonly executor: Pick<DshExecutor, 'activeCount' | 'cleanupWorktrees'>
+  readonly executor: Pick<DshExecutor, 'activeCount' | 'cleanupWorktrees'> & Partial<Pick<DshExecutor, 'harnessLoads'>>
   readonly health: Record<string, Health>
   readonly machine: Machine
   readonly masterId: string
@@ -107,7 +107,7 @@ function setupView(runtime: HttpHost) {
 export function stateView(runtime: HttpHost) {
   const settings = runtime.store.settings()
   return { setup: setupView(runtime), load: { ...executorLoad(runtime.store, runtime.executor.activeCount()),
-    maxWorkers: settings.executor.maxWorkers },
+    maxWorkers: settings.executor.maxWorkers, byHarness: runtime.executor.harnessLoads?.() ?? {} },
     masterId: runtime.masterId, paused: settings.paused, health: runtime.health }
 }
 const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources: runtime.sources, links: runtime.links() })

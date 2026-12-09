@@ -96,16 +96,27 @@ export const EvalConfigSchema = z.object({
 }).strict()
 const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => name !== '.' && name !== '..', 'Not a command name')
   .refine(name => !WORKER_COMMANDS.includes(name), `${WORKER_COMMANDS.join(', ')} cannot be blocked`)
-/** Executor settings: worker model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
+const HarnessListSchema = z.array(HarnessIdSchema).min(1)
+  .refine(items => new Set(items).size === items.length, 'Duplicate Harness IDs')
+/** Executor settings: worker Harness selection, model, concurrency, ticket directory root (empty defaults to `<stateDir>/work`), `prepare` command, and blocked commands. */
 export const ExecutorConfigSchema = z.object({
   harness: HarnessIdSchema.default('dsh'),
+  harnesses: HarnessListSchema.optional(),
   harnessModels: z.record(ExternalHarnessSchema, HarnessSelectionSchema).optional(),
   model: RoleModelSchema.nullable().default(null),
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
   directory: z.string().trim().refine(path => path === '' || path.startsWith('/'), 'An absolute path, or empty for <stateDir>/work').default(''),
   prepare: z.string().max(LIMITS.prepareCommand).default(''),
   blockedCommands: z.array(CommandNameSchema).default([]),
-}).strict()
+}).strict().transform(value => {
+  if (!value.harnesses) return value
+  const [first, ...rest] = value.harnesses
+  if (!rest.length) {
+    const { harnesses: _harnesses, ...single } = value
+    return { ...single, harness: first! }
+  }
+  return { ...value, harness: first! }
+})
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
@@ -115,6 +126,10 @@ export const SettingsSchema = z.object({
   executor: ExecutorConfigSchema.default(() => ExecutorConfigSchema.parse({})),
 }).strict()
 export type Settings = z.infer<typeof SettingsSchema>
+/** Configured worker Harnesses in selection order; falls back to the single `harness` field when `harnesses` is absent. */
+export function executorHarnesses(executor: Pick<Settings['executor'], 'harness' | 'harnesses'>): string[] {
+  return executor.harnesses?.length ? executor.harnesses : [executor.harness]
+}
 export type SettingsBlock = 'policy' | 'eval' | 'executor' | `source:${string}`
 export type SettingsSave = SettingsBlock | 'pause'
 export type SettingsOrigin = 'panel' | 'tool' | 'sync'

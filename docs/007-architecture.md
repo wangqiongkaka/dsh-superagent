@@ -357,6 +357,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/views/settings.ts` | The settings page's view: each block with its revision, each Source's settings with its kind's form, and the execution environment |
 | `src/app/views/overview.ts` | The overview: Tickets that need a person, problems, the last day's flow and the Executor's load |
 | `src/executor/dsh.ts` | The DshExecutor, `WorkerSlots`, `ticketExecution`, `inputMessage` and `mandateInstructions` |
+| `src/executor/harness-load.ts` | Per-Harness live busyness scoring (`computeHarnessLoads`, `harnessBusynessScore`) and inverse-busyness weighted random dispatch (`pickHarnessByLoad`) |
 | `src/executor/worktrees.ts` | Manual primary-repository layout, frozen worktree paths, locked fetch/create and non-destructive recovery |
 | `src/executor/background.ts` | A worker's background work in DeepSeek Harness, the shell jobs its Session owns (`ctx.jobs`) and its subagents (`ctx.subagents`): `runningJobs`, `untilQuiet`, `killJobs`, `collectJobs`, `stopSubagents`, `stopBackground`, `until`, and `cancelled`, the workers whose turn a stop of their subagents cancelled |
 | `src/infra/commands.ts` | `Commands`, the CLI transport: `run`; `api` and `pages`, limited to the configured repository and validated; `lark` as the bot; `git`. `CliError` carries the code a command's output reports, such as a GitHub HTTP status, and a command that prints nothing fails with how it ended, never with its arguments; `validItems` skips and counts the malformed items of a list |
@@ -438,6 +439,7 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `tests/delivery.spec.ts` | `AgentDelivery` |
 | `tests/external-tools.spec.ts` | External worker MCP authentication, argument validation and Assignment revocation |
 | `tests/external-workers.spec.ts` | Codex and Claude Code worker selection, the native main Session, scoped reports, missing-provider failure and panel-only selection |
+| `tests/harness-load.spec.ts` | Per-Harness busyness scoring across running, queued, resuming, throttled, waiting and recent tickets, and inverse-busyness weighted random dispatch |
 | `tests/retry-health.spec.ts`, `tests/role-models.spec.ts` | Model budget retries, and the models of the two roles |
 | `tests/runtime.spec.ts` | The whole application on a simulated DeepSeek Harness host, through tools and HTTP |
 | `tests/master-rebuild.spec.ts` | 主会话重建、评估恢复、运行中拒绝、创建失败回退、并发投递和旧会话派工拦截 |

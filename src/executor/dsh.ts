@@ -10,8 +10,9 @@ import type { AssessmentOutcome, Assignment, EngineForExecutor, Execution, Execu
   from '../core/index.ts'
 import type { Machine } from '../deployment.ts'
 import { runAsWorker, verifyDirectory } from '../infra/environment.ts'
-import type { Settings } from '../policy.ts'
+import { executorHarnesses, type Settings } from '../policy.ts'
 import { selectRepositories } from '../repositories.ts'
+import { computeHarnessLoads, pickHarnessByLoad, type HarnessLoad } from './harness-load.ts'
 import { IgnoredWorktreeFiles, prepareWorktree, removeWorktree, worktreeExecution } from './worktrees.ts'
 import type { Store } from '../app/store.ts'
 import { Later, type Effects } from '../app/effects.ts'
@@ -80,6 +81,9 @@ export interface ExecutorHost {
   readonly lifetime: AbortSignal
   /** Session manager for worker sessions and for relaying worker reports to the main Session. */
   readonly sessions: Pick<Sessions, 'ensure' | 'prompt' | 'promptedId' | 'relay' | 'holds' | 'endWorker'>
+    & Partial<Pick<Sessions, 'modelRetry' | 'availableHarnesses'>>
+  /** Optional random number generator in `[0, 1)` used when dispatching across multiple Harnesses (defaults to `Math.random`). */
+  readonly random?: () => number
   closing(): boolean
   /** Whether processing is paused, which holds launches and input deliveries. */
   paused(): boolean
@@ -101,9 +105,9 @@ export const sourceTrigger = (host: { store: Pick<Store, 'triggers'> }, ticket: 
 export function mandateInstructions(mandate: Pick<Mandate, 'strength'>): string {
   return mandate.strength === 'inferred' ? '本工单仅获匹配规则和已接受任务范围内的主动授权。独立核对原始请求、目标及交付物。代码审核和代码解释仅交付只读分析，不修改代码；BUG 修复恢复有证据的预期行为；新功能只实现已确定的目标和验收条件。超出匹配规则或需要尚未作出的产品、设计、接口兼容性决定时，停止并报告 dropped；不得扩大范围。' : ''
 }
-/** Builds a newly accepted ticket's Execution metadata: its worktree name, workspace directory, and assignment text. */
+/** Builds a newly accepted ticket's Execution metadata: its worktree name, workspace directory, assignment text, and chosen Harness. */
 export function ticketExecution(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>, settings: Settings,
-  stateDir: string): Execution {
+  stateDir: string, harness = settings.executor.harness): Execution {
   const name = ticketWorktreeName(outcome.name ?? '', ticket.id)
   const source = ticket.origin.triggerId
   const note = outcome.note ? `\nRouting note (not the source request): ${outcome.note}` : ''
@@ -116,7 +120,7 @@ export function ticketExecution(ticket: Ticket, outcome: Extract<AssessmentOutco
     ? `Proactively accepted under ${ruleIds.join(', ')}. Scope: ${outcome.scope}.${precedence}${note}`
     : note.trim()
   return { name, directory: join(executionRoot(settings, stateDir), name), assignment,
-    ...(settings.executor.harness === 'dsh' ? {} : { harness: settings.executor.harness }) }
+    ...(harness === 'dsh' ? {} : { harness }) }
 }
 /** Character limits for inline assignment and trigger text in worker messages; longer text is read via its resource. */
 const ASSIGNMENT_CHARS = 1500, TRIGGER_CHARS = 600
@@ -247,12 +251,15 @@ export class DshExecutor implements Executor {
     // Failed input deliveries are recorded on the ticket itself rather than reported through the `delivery` effect health entry (`quiet: true`).
     host.effects.handle('delivery', payload => this.deliverQueued(payload.ticketId), { limit: () => host.paused() ? 0 : 4, quiet: true })
   }
-  /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, and assignment text). */
+  /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, chosen Harness, and assignment text). */
   prepare(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Ticket {
     const settings = this.host.store.settings()
     const trigger = sourceTrigger(this.host, ticket)
     const repositories = trigger ? selectRepositories(settings, trigger, outcome.repositories) : undefined
-    const execution = ticketExecution(ticket, outcome, settings, this.host.machine.stateDir)
+    const configured = executorHarnesses(settings.executor)
+    const harness = configured.length <= 1 ? configured[0]!
+      : pickHarnessByLoad(configured, this.harnessLoads(configured), this.host.sessions.availableHarnesses?.(), this.host.random)
+    const execution = ticketExecution(ticket, outcome, settings, this.host.machine.stateDir, harness)
     const topic = trigger?.threads[0] && threadKey(trigger.threads[0])
     const previous = topic ? this.host.store.tickets.list().filter(other => {
       const origin = sourceTrigger(this.host, other)?.threads[0]
@@ -545,6 +552,18 @@ export class DshExecutor implements Executor {
   }
   /** Number of open tickets whose worker holds a worker slot: its turn runs, or its shell jobs or subagents still run after its turn ended. */
   activeCount(): number { return this.host.store.tickets.open().filter(ticket => this.running(ticket)).length }
+  /** Per-Harness real-time busyness snapshot combining active slots, queued/backoff launches, model-budget retries, waiting tickets and recent dispatches. */
+  harnessLoads(candidates?: readonly string[]): Record<string, HarnessLoad> {
+    const configured = candidates ?? executorHarnesses(this.host.store.settings().executor)
+    return computeHarnessLoads(this.host.store.tickets.list(), {
+      running: ticket => this.running(ticket) || this.launching.has(ticket.id),
+      resuming: ticket => {
+        const latest = latestAssignment(ticket)
+        return !!latest && this.resuming.has(latest.id)
+      },
+      throttled: ticket => !!this.host.sessions.modelRetry?.(workerSessionId(ticket.id)).model_retry,
+    }, configured)
+  }
   /** Whether a ticket's worker holds a worker slot: its turn runs, or its shell jobs or subagents do after its turn ended. */
   private running(ticket: Ticket): boolean {
     if (!runningAssignment(ticket)) return false

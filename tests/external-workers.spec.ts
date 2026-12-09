@@ -243,3 +243,54 @@ it('lets a worker finish its own post-report step after ending a ticket, while s
     agent: secondAgent, messages: [], turn: 1, step: 2, signal: new AbortController().signal,
   }, async () => ({ kind: 'enter', messages: [] })))).rejects.toThrow('该工单已结束，原会话仅供查看')
 })
+
+it('saves multiple Harnesses, enforces panel-only changes, and dispatches new tickets by live busyness', async () => {
+  h = await startRuntime()
+  const offered = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }]
+  const bridge = {
+    managedSessionOptionsVersion: 1,
+    managedHarnesses: vi.fn(async () => offered),
+    dispatchModels: vi.fn(),
+    validateManagedSessionSelection: vi.fn(async () => {}),
+    manageSession: vi.fn(async () => {}),
+    releaseManagedSession: vi.fn(async () => {}),
+  }
+  h.ctx.reflect.provide('harness' as never, bridge)
+  const settings = h.runtime.store.settings()
+  // Non-panel callers cannot change `harnesses`.
+  await expect(h.runtime.settings.save('executor', { ...settings.executor, harness: 'codex', harnesses: ['codex', 'claude-code'] },
+    h.runtime.store.blockRevision('executor'), 'tool')).rejects.toThrow()
+  // Rejects an unavailable Harness added to the multi-select list.
+  await expect(h.runtime.settings.save('executor', { ...settings.executor, harness: 'codex', harnesses: ['codex', 'gemini'] },
+    h.runtime.store.blockRevision('executor'), 'panel')).rejects.toThrow('gemini')
+  // Panel can save multiple Harnesses and validates each external selection.
+  await h.runtime.settings.save('executor', {
+    ...settings.executor,
+    harness: 'codex',
+    harnesses: ['codex', 'claude-code'],
+    harnessModels: { codex: { model: 'codex-a' }, 'claude-code': { model: 'claude-b' } },
+  }, h.runtime.store.blockRevision('executor'), 'panel')
+  expect(bridge.validateManagedSessionSelection).toHaveBeenCalledWith(h.runtime.masterId, 'codex', { model: 'codex-a' })
+  expect(bridge.validateManagedSessionSelection).toHaveBeenCalledWith(h.runtime.masterId, 'claude-code', { model: 'claude-b' })
+  expect(h.runtime.store.settings().executor.harnesses).toEqual(['codex', 'claude-code'])
+
+  // First ticket with random = 0 picks codex (weight 1 vs 1).
+  const randomSpy = vi.spyOn(Math, 'random').mockReturnValue(0)
+  try {
+    const first = await h.acceptedTicket(feishu('1', '任务一'))
+    expect(first.ticket.execution?.harness).toBe('codex')
+    // Make codex busy (open running ticket already recorded), so codex weight drops while claude-code stays idle.
+    // With codex waiting/running (score > 0) and claude-code idle (score = 0), random = 0.45 picks claude-code.
+    randomSpy.mockReturnValue(0.45)
+    const second = await h.acceptedTicket(feishu('2', '任务二'))
+    expect(second.ticket.execution?.harness).toBe('claude-code')
+    // Single-entry `harnesses` normalizes back to single `harness` without `harnesses`.
+    const current = h.runtime.store.settings().executor
+    await h.runtime.settings.save('executor', { ...current, harness: 'claude-code', harnesses: ['claude-code'] },
+      h.runtime.store.blockRevision('executor'), 'panel')
+    expect(h.runtime.store.settings().executor.harness).toBe('claude-code')
+    expect(h.runtime.store.settings().executor.harnesses).toBeUndefined()
+  } finally {
+    randomSpy.mockRestore()
+  }
+})
