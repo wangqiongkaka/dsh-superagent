@@ -38,6 +38,9 @@ export interface Trigger {
   meta: Record<string, unknown>
 }
 
+/** A source-verified reply target; a replacement carries the complete new request, not a patch. */
+export interface RequestRevision { targetId?: string; replacement?: string }
+
 /** Where a trigger went after intake; it grants nothing, but decides who decides a person's follow-up (see `followupOwners`). */
 export interface TriggerDisposition {
   /** Rejected by the source scope filter before entering the domain, for the Source's reason. */
@@ -59,6 +62,10 @@ export interface TriggerDisposition {
   acked?: string[]
   /** A person deleted it from the panel: neither an Eval nor the main Session decides it any more, until a person sends it to Eval again. */
   deleted?: true
+  /** A consumed control reply or a request the author withdrew. Neither can be routed or replayed. */
+  withdrawn?: { replacedBy?: string }
+  /** The old batch included a withdrawn request; only a new candidate's version can decide this peer. */
+  requiresEvalId?: true
   at: string
 }
 /** What deciding a follow-up's owners reads: the stored tickets, Threads and dispositions, as the Store and the core keep them. */

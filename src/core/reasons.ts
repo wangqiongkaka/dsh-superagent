@@ -24,6 +24,7 @@ export const REASONS = {
   ignoredFromCard: 'Ignored from its card, without a rule assessment',
   observed: 'Observe mode: would accept ({text})',
   deleted: 'Deleted by a person',
+  requestRevised: 'The sender cancelled or replaced a request in this batch',
 } as const
 export type ReasonCode = keyof typeof REASONS
 /** Reason code and template values; `triggerId` identifies the trigger in a batch that the reason applies to. */

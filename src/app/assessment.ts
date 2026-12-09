@@ -209,7 +209,7 @@ export class MasterAssessor implements Assessor {
     })() : { error: error ?? 'Call orchestrator_eval to load initial context', complete: false }
     const settings = this.host.settings()
     const others = candidate.triggers.filter(item => item.id !== trigger.id)
-    return { trigger_id: trigger.id, strength: candidate.strength, mode: settings.eval.mode,
+    return { trigger_id: trigger.id, eval_id: candidate.evalId, strength: candidate.strength, mode: settings.eval.mode,
       ...(['feishu', 'git'].includes(trigger.source) ? { available_repositories: availableRepositories(settings, trigger) } : {}),
       source: { kind: trigger.source, actor: trigger.actor.id, thread: threadKey(trigger.threads[0]!), ...(trigger.url
         ? { url: trigger.url } : {}) },
@@ -290,12 +290,12 @@ export class MasterAssessor implements Assessor {
       return textPage(read.resource, body, read.offset, 4000)
   }
   /** Converts the assessment into an outcome under current settings and passes it to `Engine.decide` for policy verification. */
-  async decide(triggerId: string, result: z.infer<typeof AssessmentSchema>, signal?: AbortSignal): Promise<{ state: string; ticket_id?: string; reason: string }> {
+  async decide(triggerId: string, result: z.infer<typeof AssessmentSchema>, signal?: AbortSignal, evalId?: string): Promise<{ state: string; ticket_id?: string; reason: string }> {
     const { candidate } = this.evalFor(triggerId)
     signal?.throwIfAborted()
     let outcome: AssessmentOutcome = assessmentOutcome(result, this.host.settings(), candidate.strength)
     if (outcome.kind === 'accept' && outcome.acknowledgement) outcome = { ...outcome, acknowledgement: checkedImText(outcome.acknowledgement) }
-    const decision = this.host.engine.decide(triggerId, { ...outcome, evalId: candidate.evalId })
+    const decision = this.host.engine.decide(triggerId, { ...outcome, ...evalId === undefined ? {} : { evalId } })
     return { state: decision.kind, ...(decision.ticketId ? { ticket_id: decision.ticketId } : {}), reason: reasonText(decision.reason) }
   }
   /** Aborts any in-flight thread context or repository read commands when the runtime stops. */

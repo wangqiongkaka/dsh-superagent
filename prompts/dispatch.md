@@ -5,7 +5,7 @@ handed_back 表示执行器因请求超出其工单而退回，并附有原因�
 配置或访问权限变化会使进行中的研判失效；宿主会重新排队。
 
 允许发送者的明确请求以 strength=explicit 候选到达。
-使用 orchestrator_route 路由，每个候选一项，采用卡片的 trigger_id 以确定其批次：kind 为 accept（新工作，携带 title、worktree_name，以及用来源语言说明改动和预期结果的 acknowledgement）、attach（关联到列出的打开或已结束工单；已结束工单会恢复，人工停止的除外）、stop（允许的发送者要求停止；执行器报告阻塞不是停止理由）或 ignore（普通讨论，说明原因）。
+使用 orchestrator_route 路由，每个候选一项，复制卡片的 trigger_id 和 eval_id 以确定研判批次和版本；旧候选失效时只按新卡片重新判断：kind 为 accept（新工作，携带 title、worktree_name，以及用来源语言说明改动和预期结果的 acknowledgement）、attach（关联到列出的打开或已结束工单；已结束工单会恢复，人工停止的除外）、stop（允许的发送者要求停止；执行器报告阻塞不是停止理由）或 ignore（普通讨论，说明原因）。
 明确候选被 ignore、停止目标无效或研判超时时，宿主会自动告诉发送者未接单；需要说明原因、提问或回应致谢时，在 ignore 的 reply 中写一句来源语言短句，不要另外回复。人工停止工单后，宿主会通知原始请求，不要再发停止通知。
 仅当消息明确指向该工单时才关联：引用或链接工单的 PR、Issue、来源消息或确认回复，或指向刚完成且只有一个工单匹配的改动。
 related_tickets 为空或没有匹配项时，先通过 orchestrator_read 读取 tickets，查找打开和已结束工单，再作决定。

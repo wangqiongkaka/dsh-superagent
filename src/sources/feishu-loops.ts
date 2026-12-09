@@ -9,7 +9,7 @@ import { answerFromCard } from './feishu-card.ts'
 import type { FeishuBot } from '../deployment.ts'
 import { validItems, type Tally } from '../infra/commands.ts'
 import { readFeishu, type FeishuRef } from './feishu-read.ts'
-import { feishuRef, feishuTime, feishuTrigger, HistoricalMessageSchema, historyEvent, HistoryPageSchema, SOURCE, topicEvent }
+import { feishuRef, feishuRevision, feishuTime, feishuTrigger, feishuTriggerId, HistoricalMessageSchema, historyEvent, HistoryPageSchema, SOURCE, topicEvent }
   from './feishu-trigger.ts'
 import { health, type Health, type SourceContext } from './host.ts'
 import { KV } from '../kv.ts'
@@ -25,7 +25,13 @@ const bot = (ctx: SourceContext): FeishuBot => {
   return resolved
 }
 async function receive(ctx: SourceContext, trigger: Trigger): Promise<void> {
-  await ctx.receive(trigger)
+  const revision = feishuRevision(trigger)
+  if (revision && typeof trigger.meta.parentId === 'string' && trigger.channel) {
+    const parent = trigger.meta.parentId
+    const original = ctx.state.get(KV.outbox.acknowledgement(SOURCE, trigger.channel.thread, parent)) ?? parent
+    revision.targetId = feishuTriggerId(original)
+  }
+  await ctx.receive(trigger, revision)
   const chatId = String(trigger.meta.chatId ?? '')
   if (!chatId) return
   const name = ctx.state.get(KV.sources.labels(SOURCE))?.[chatId] ?? chatId

@@ -35,6 +35,8 @@ export const USER_ERRORS = {
   openTicketHere: ['refused', 'Ticket {tickets} is still open; stop it on the Execution page before deleting'],
   evaluatingNow: ['refused', 'An Eval in progress holds these triggers; delete the Decision after it ends, or delete the thread'],
   deletedTrigger: ['refused', 'A person deleted this trigger from the panel; it needs no decision'],
+  withdrawnTrigger: ['refused', 'The sender withdrew or replaced this request. Do not route it again'],
+  freshCandidateRequired: ['refused', 'This request was in a revised batch. Use the eval_id of the new candidate before routing it'],
   handedBack: ['refused', 'This ticket handed that trigger back already'],
   handedBackHere: ['refused', 'The worker of this ticket handed that trigger back as beyond it: accept it as new work, attach it to another ticket, or ignore it'],
   workerDecides: ['refused', 'This message reached ticket {tickets} on its thread: its worker decides whether it belongs there and hands back what does not, which then arrives as a candidate. Only a stop goes through orchestrator_route, with kind stop'],

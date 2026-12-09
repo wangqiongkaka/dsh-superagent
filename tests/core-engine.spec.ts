@@ -98,6 +98,82 @@ function legacyDelivered(h: ReturnType<typeof harness>, message: Trigger, ids: s
   }
 }
 
+describe('request revisions', () => {
+  const accept = { kind: 'accept', title: 'Fix', scope: 'scope', reason: 'requested' } as const
+  it('reassesses the replacement and batch peers while fencing decisions made with the old batch', () => {
+    const h = harness()
+    h.engine.receive(trigger('1')); h.engine.receive(trigger('2')); h.pump()
+    const stale = h.requests[0]!.evalId
+    h.engine.receive(trigger('3', { text: '更正：完整需求' }), { targetId: '1', replacement: '完整需求' })
+    expect(h.engine.candidate('1')).toBeUndefined()
+    expect(() => h.engine.decide('1', accept)).toThrow(UserError)
+    expect(() => h.engine.decide('2', accept)).toThrow(UserError)
+    h.pump()
+    const current = h.engine.candidate('2')!
+    expect(current.triggers.map(item => [item.id, item.text])).toEqual([['2', 'message 2'], ['3', '完整需求']])
+    expect(() => h.engine.decide('2', { ...accept, evalId: stale })).toThrow(UserError)
+    const other = accepted(h, '6', 't6').ticketId!
+    expect(() => h.engine.attach(other, '2', undefined, stale)).toThrow(UserError)
+    expect(() => h.engine.attach(other, '2')).toThrow(UserError)
+    expect(h.engine.reevaluate('1')).toBe(false)
+    const decision = h.engine.decide('2', { ...accept, evalId: current.evalId })
+    expect(decision.triggerIds).toEqual(['2', '3'])
+    expect(h.engine.receive(trigger('3'), { targetId: '1', replacement: '重复' })).toBe('duplicate')
+    expect(h.repo.tickets.list()).toHaveLength(2)
+  })
+
+  it('only allows the original author to cancel and follows replacements of the same request', () => {
+    const h = harness()
+    h.engine.receive(trigger('1'))
+    h.engine.receive(trigger('2', { actor: guest }), { targetId: '1' })
+    h.engine.receive(trigger('3'), { targetId: '1', replacement: '新版' })
+    h.engine.receive(trigger('4'), { targetId: '1' })
+    h.pump()
+    expect(h.requests).toEqual([])
+    expect(h.outbox.map(item => item.text)).toEqual([expect.stringContaining('original sender'),
+      expect.stringContaining('reassessed'), expect.stringContaining('No ticket was dispatched')])
+    expect(() => h.engine.decide('4', accept)).toThrow(UserError)
+  })
+
+  it('also fences a candidate whose batch was requeued before cancellation', () => {
+    const h = harness()
+    h.engine.receive(trigger('1')); h.engine.receive(trigger('2')); h.pump()
+    const stale = h.requests[0]!.evalId
+    h.setVersion('v2')
+    h.engine.policyChanged('v1', 'v2')
+    h.engine.receive(trigger('3'), { targetId: '1' })
+    expect(() => h.engine.decide('2', accept)).toThrow(UserError)
+    h.pump()
+    expect(h.engine.candidate('2')?.triggers.map(item => item.id)).toEqual(['2'])
+    expect(() => h.engine.decide('2', { ...accept, evalId: stale })).toThrow(UserError)
+  })
+
+  it('does not guess that the primary message of a dispatched batch represents the entire ticket', () => {
+    const h = harness()
+    h.engine.receive(trigger('1')); h.engine.receive(trigger('2')); h.pump()
+    const decision = h.engine.decide('2', accept)
+    h.engine.receive(trigger('3'), { targetId: '2' })
+    expect(h.repo.tickets.get(decision.ticketId!)?.ended).toBeUndefined()
+    expect(h.outbox.at(-1)?.text).toContain('The ticket was not stopped')
+  })
+
+  it('keeps a ticket running when its delivered follow-up is cancelled but stops on cancellation of its own origin', () => {
+    const h = harness()
+    const id = accepted(h).ticketId!
+    receiveAndRoute(h, trigger('2')); h.settle()
+    h.engine.receive(trigger('3'), { targetId: '2' })
+    h.engine.receive(trigger('4'), { targetId: '1', replacement: '新版' })
+    expect(h.repo.tickets.get(id)?.ended).toBeUndefined()
+    expect(h.outbox.at(-1)?.text).toContain('No new ticket')
+    h.engine.receive(trigger('5'), { targetId: '1' })
+    expect(h.repo.tickets.get(id)?.ended?.outcome).toBe('stopped')
+    expect(h.executor.stop).toHaveBeenCalledOnce()
+    expect(h.engine.reevaluate('1')).toBe(false)
+    expect(() => h.engine.attach(id, '1')).toThrow(new UserError('withdrawnTrigger').message)
+    expect(h.outbox.at(-1)?.text).toContain('not rolled back')
+  })
+})
+
 describe('intake', () => {
   it('queues human requests before delivery even with multiple subscribed tickets, and routes only the selected ticket', () => {
     const h = harness()

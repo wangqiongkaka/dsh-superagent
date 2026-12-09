@@ -39,6 +39,31 @@ const DECLINED: Record<Declined, { zh: string; en: string }> = {
   unavailable: { zh: '这条请求暂未能完成研判，未接单。请稍后重新发送。', en: 'This request could not be assessed and was not taken on. Please send it again later.' },
 }
 
+const REVISIONS = {
+  noTarget: { zh: '找不到可处理的原请求。请直接回复原消息或接单确认，再发送「取消」或「更正：完整请求」。', en: 'No original request was found. Reply directly to it or its acknowledgement with “cancel” or “correct: complete request”.' },
+  notAuthor: { zh: '只有原消息发送者可以取消或更正。没有更改任何请求。', en: 'Only the original sender can cancel or correct this request. Nothing was changed.' },
+  notCurrent: { zh: '这条消息已取消、不是当前版本或未进入派工。没有更改请求。', en: 'This message was cancelled, is not the current version, or was not admitted. Nothing was changed.' },
+  empty: { zh: '更正时请在「更正：」后写上完整请求。原请求未更改。', en: 'Write the complete request after “correct:”. The original request is unchanged.' },
+  followup: { zh: '这条消息已随工单 {ticket} 派出或关联到该工单，无法单独撤回。没有停止整单，也没有新建工单。如要停掉整单，请明确要求停止该工单。', en: 'This message was dispatched with or attached to ticket {ticket} and cannot be recalled on its own. The ticket was not stopped and no new ticket was created. To stop the whole ticket, ask for that explicitly.' },
+  ended: { zh: '工单 {ticket} 已结束，没有重新打开。已执行的动作不会撤销。', en: 'Ticket {ticket} has ended and was not reopened. Past actions are not rolled back.' },
+  tooLate: { zh: '工单 {ticket} 已派出，原工单未更改，也没有新建工单。请明确告诉执行器以哪版为准；如要取消整单，请单独说明。', en: 'Ticket {ticket} was already dispatched and is unchanged. No new ticket was created. Tell its executor what to use instead, or explicitly ask to stop the whole ticket.' },
+  corrected: { zh: '原版本已作废，只会按完整新版重新研判。', en: 'The original version was withdrawn. Only the replacement will be reassessed.' },
+  cancelled: { zh: '已取消这条请求，未为它派工。', en: 'Request cancelled. No ticket was dispatched for it.' },
+}
+export type RevisionReply = keyof typeof REVISIONS
+
+/** Evidence actually recorded by the host, not a guess about a worker's actions outside the host. */
+function revisionEvidence(ticket: Ticket, zh: boolean): string {
+  const facts = [
+    ticket.assignments.some(assignment => assignment.startedAt) && (zh ? '执行器已启动' : 'the executor started'),
+    ticket.execution?.prepared && (zh ? '工作区已准备' : 'the workspace was prepared'),
+    ticket.follows?.some(follow => follow.own) && (zh ? '工单已创建并关联后续话题' : 'the ticket opened and linked a follow-up thread'),
+  ].filter(Boolean)
+  if (!facts.length) return ''
+  return zh ? ` 已确认：${facts.join('、')}。其他外部操作未核验。`
+    : ` Confirmed: ${facts.join('; ')}. Other external actions were not verified.`
+}
+
 /**
  * Replies writes the Engine's messages to Channels through the Outbox port: an acknowledgement, the answer to a person's
  * question, a ticket's result, and its question for a person, each only when its rule allows it, under a deterministic id
@@ -91,14 +116,25 @@ export class Replies extends EnginePart {
       : `Ticket ${id} has resumed and is running again.`
     this.options.outbox.send({ id: key('ticket-recovered', assignmentId), channel: origin.channel, text, kind: 'reply', ticketId: ticket.id })
   }
-  /** Tell the original human request that a person stopped its ticket; a stopped ticket never resumes, so once per ticket. */
-  reportStopped(ticket: Ticket): void {
-    const origin = this.source(ticket)
+  /** Tell the requester once the ticket stopped: on the explicit cancellation reply when supplied, otherwise on the original request. */
+  reportStopped(ticket: Ticket, requestedBy?: Trigger): void {
+    const origin = requestedBy ?? this.source(ticket)
     if (!origin?.human || !origin.channel) return
     const id = ticket.id.slice(0, 12)
-    const text = chinese(origin.text) ? `工单 ${id} 已被人工停止，不再继续处理。如仍需处理，请重新发起请求。`
+    const zh = chinese(origin.text)
+    const text = zh ? `工单 ${id} 已被人工停止，不再继续处理。如仍需处理，请重新发起请求。`
       : `Ticket ${id} was stopped by a person and will not continue. Send a new request if it is still needed.`
-    this.options.outbox.send({ id: key('ticket-stopped', ticket.id), channel: origin.channel, text, kind: 'reply', ticketId: ticket.id })
+    const limit = requestedBy ? (zh ? ' 已执行的动作不会撤销。' : ' Past actions are not rolled back.') + revisionEvidence(ticket, zh) : ''
+    this.options.outbox.send({ id: requestedBy ? unticketedAnswerId(requestedBy.id) : key('ticket-stopped', ticket.id),
+      channel: origin.channel, text: text + limit, kind: 'reply', ticketId: ticket.id })
+  }
+  /** Tell the author what happened to this message, without making claims about untracked external actions. */
+  reportRevision(trigger: Trigger, outcome: RevisionReply, ticket?: Ticket): void {
+    if (!trigger.channel) return
+    const zh = chinese(trigger.text)
+    const text = REVISIONS[outcome][zh ? 'zh' : 'en'].replace('{ticket}', ticket?.id.slice(0, 12) ?? '')
+    this.options.outbox.send({ id: unticketedAnswerId(trigger.id), channel: trigger.channel,
+      text: text + (ticket ? revisionEvidence(ticket, zh) : ''), kind: 'reply' })
   }
   /**
    * Tell the sender of an explicit request that it started no work: the main Session's own sentence, else the host's note

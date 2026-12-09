@@ -47,6 +47,7 @@ const fromDecision = (decision: Decision) => ({ decision: decision.kind, reason:
 const RouteItemSchema = z.object({
   kind: z.enum(['accept', 'attach', 'ignore', 'stop']),
   trigger_id: z.string().describe('The candidate card\'s trigger_id; deciding it decides its batch.'),
+  eval_id: z.string().min(1).optional().describe('Copy the candidate card\'s eval_id. Required for a batch whose requests changed.'),
   ticket_id: z.string().nullish().describe('attach and stop: the ticket.'),
   title: z.string().nullish().describe('accept: a short label of at most 200 characters describing the original request; no added requirements or implementation advice.'),
   worktree_name: z.string().nullish().describe(`accept: ${WorktreeNameSchema.description ?? ''}`),
@@ -58,7 +59,7 @@ const RouteItemSchema = z.object({
 }).strict()
 type RouteItem = z.infer<typeof RouteItemSchema>
 type Kind = RouteItem['kind']
-type Field = Exclude<keyof RouteItem, 'kind' | 'trigger_id' | 'repositories'>
+type Field = Exclude<keyof RouteItem, 'kind' | 'trigger_id' | 'eval_id' | 'repositories'>
 /** Each field's check, the kinds whose items read it and those that need it; an item of another kind leaves it unread. */
 const FIELDS: Record<Field, { check: z.ZodType; reads: readonly Kind[]; needs: readonly Kind[] }> = {
   ticket_id: { check: z.string(), reads: ['attach', 'stop'], needs: ['attach', 'stop'] },
@@ -90,6 +91,7 @@ type Routed = { decision?: DecisionKind; reason: string; ticketId?: string | und
  */
 function route(host: MainToolsHost, item: RouteItem, decided: ReadonlyMap<string, string>): Routed | { refused: string } {
   const note = item.note ? { note: item.note } : {}
+  const version = item.eval_id === undefined ? {} : { evalId: item.eval_id }
   // A Trigger an earlier item decided went with that item's Decision, also as a member of its batch.
   // A stop of it for another ticket is the Engine's to judge.
   const earlier = decided.get(item.trigger_id)
@@ -98,7 +100,7 @@ function route(host: MainToolsHost, item: RouteItem, decided: ReadonlyMap<string
     case 'accept': {
       const before = host.store.triggers.disposition(item.trigger_id)?.decisionId
       const decision = host.engine.decide(item.trigger_id, { kind: 'accept', title: item.title!, scope: item.title!, reason: { code: 'explicitRouted' },
-        acknowledgement: item.acknowledgement!, name: item.worktree_name!, ...(item.repositories ? { repositories: item.repositories } : {}), ...note })
+        acknowledgement: item.acknowledgement!, name: item.worktree_name!, ...(item.repositories ? { repositories: item.repositories } : {}), ...note, ...version })
       // A Decision that created no ticket is the item's refusal; one that existed before keeps what it was accepted with.
       if (decision.kind !== 'accept' || !decision.ticketId) return { refused: `Ticket was not created: ${reasonText(decision.reason)}` }
       if (decision.id === before) {
@@ -107,16 +109,16 @@ function route(host: MainToolsHost, item: RouteItem, decided: ReadonlyMap<string
       return { ...fromDecision(decision), triggerIds: decision.triggerIds }
     }
     case 'attach': {
-      const ticket = host.quietly(() => host.engine.attach(item.ticket_id!, item.trigger_id, item.note ?? undefined))
+      const ticket = host.quietly(() => host.engine.attach(item.ticket_id!, item.trigger_id, item.note ?? undefined, item.eval_id))
       return { reason: 'Attached: the ticket follows the trigger\'s thread and receives the trigger', ticketId: ticket.id }
     }
     // Through `engine.decide`, so only a person's message the gate admits with explicit strength stops a ticket.
     case 'stop': {
-      const decision = host.engine.decide(item.trigger_id, { kind: 'stop', ticketId: item.ticket_id!, reason: item.reason || { code: 'humanStop' } })
+      const decision = host.engine.decide(item.trigger_id, { kind: 'stop', ticketId: item.ticket_id!, reason: item.reason || { code: 'humanStop' }, ...version })
       return { ...fromDecision(decision), triggerIds: decision.triggerIds }
     }
     case 'ignore': {
-      const decision = host.engine.decide(item.trigger_id, { kind: 'ignore', reason: item.reason!, ...(item.reply?.trim() ? { reply: item.reply.trim() } : {}) })
+      const decision = host.engine.decide(item.trigger_id, { kind: 'ignore', reason: item.reason!, ...(item.reply?.trim() ? { reply: item.reply.trim() } : {}), ...version })
       return { ...fromDecision(decision), triggerIds: decision.triggerIds }
     }
   }
@@ -217,9 +219,9 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     tool({
       name: 'orchestrator_eval_decide',
       description: 'Record the decision of an assessment, as admission describes it, after orchestrator_eval with the same trigger_id.',
-      schema: z.object({ trigger_id: z.string().min(1), ...AssessmentSchema.shape }).strict(),
-      execute: async ({ trigger_id, ...result }, signal) => {
-        const decided = await host.assessor.decide(trigger_id, AssessmentSchema.parse(result), signal)
+      schema: z.object({ trigger_id: z.string().min(1), eval_id: z.string().min(1).optional().describe('Copy eval_id from orchestrator_eval.'), ...AssessmentSchema.shape }).strict(),
+      execute: async ({ trigger_id, eval_id, ...result }, signal) => {
+        const decided = await host.assessor.decide(trigger_id, AssessmentSchema.parse(result), signal, eval_id)
         return routed(host, { decision: decided.state as DecisionKind, reason: decided.reason, ticketId: decided.ticket_id })
       },
     }),

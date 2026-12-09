@@ -43,7 +43,7 @@ export async function sourceLink(host: LinkHost, trigger: Trigger, signal?: Abor
 export function repliedTo({ store, sources }: { store: Pick<Store, 'triggers'>; sources: Pick<SourceRegistry, 'repliesTo'> },
   trigger: Trigger): Trigger | undefined {
   const parent = sources.repliesTo(trigger)
-  return parent === undefined ? undefined : store.triggers.get(parent)
+  return parent === undefined || store.triggers.disposition(parent)?.withdrawn ? undefined : store.triggers.get(parent)
 }
 /** Finds tickets subscribed to threads referenced in `trigger.text` (such as `#12` or URLs) that are not already in `known`. */
 function referencedTickets(host: LinkHost, trigger: Trigger, known: readonly Ticket[]): Ticket[] {
@@ -63,8 +63,10 @@ export async function candidateCard(host: LinkHost, candidate: Candidate) {
     .map(item => ({ trigger_id: trigger.id, ticket_id: item.ticketId, reason: item.reason })))
   // Format the primary trigger like a worker input (including the message it replies to) and summarize earlier batch triggers as cards.
   const others = candidate.triggers.filter(trigger => trigger.id !== primary.id)
-  return { ...triggerMessage(primary, await sourceLink(host, primary), undefined, repliedTo(host, primary)), strength: candidate.strength,
+  return { ...triggerMessage(primary, await sourceLink(host, primary), undefined, repliedTo(host, primary)), eval_id: candidate.evalId, strength: candidate.strength,
     ...(['feishu', 'git'].includes(primary.source) ? { available_repositories: availableRepositories(settings, primary), repository_selection: 'Select one or more IDs for acceptance. If empty, ask to configure this chat first; if ambiguous, ask the sender. Never fall back to the legacy GitHub repository.' } : {}),
+    ...(candidate.triggers.some(item => host.store.triggers.disposition(item.id)?.requiresEvalId)
+      ? { revision_notice: 'An earlier batch was withdrawn. Use only the requests in this candidate, not the old candidate.' } : {}),
     mode: settings.eval.mode, ...others.length ? { batch: others.map(trigger => triggerCard(trigger)) } : {},
     ...handedBack.length ? { handed_back: handedBack } : {}, ...relatedTickets(candidate.tickets),
     ...(delivered.length ? { delivered_to: delivered } : {}), ...(referenced.length ? { referenced_tickets: referenced.map(ticketCard) } : {}),
