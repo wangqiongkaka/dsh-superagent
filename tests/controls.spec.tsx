@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it } from 'vitest'
-import { Modal, SegmentedTabs } from '../src/client/controls.tsx'
+import { expect, it, vi } from 'vitest'
+import { Modal, SegmentedTabs, Select } from '../src/client/controls.tsx'
 
 declare global { var IS_REACT_ACT_ENVIRONMENT: boolean }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -95,4 +95,33 @@ it('moves the tab selection with arrow keys and wraps at the ends', async () => 
   expect(seen).toEqual(['c', 'a'])
   expect(container.querySelector('[aria-selected="true"]')?.textContent).toBe('a')
   act(() => { root.unmount() })
+})
+
+it('shows the chosen label in one closed-state button of a customizable select, also after an option is relabelled in place', async () => {
+  vi.stubGlobal('CSS', { supports: (property: string, value: string) => property === 'appearance' && value === 'base-select' })
+  let set: (next: { value: string; label: string; more: boolean }) => void = () => {}
+  function Harness() {
+    const [state, setState] = useState({ value: '', label: 'Default', more: false })
+    set = setState
+    return <Select aria-label="Model" value={state.value} onChange={() => {}}>
+      <option value="">{state.label}</option>{state.more && <option value="long">OpenCode / DeepSeek V4.1 Flash Free</option>}
+    </Select>
+  }
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createRoot(container)
+  await act(async () => { root.render(<Harness />) })
+  const select = container.querySelector('select')!
+  const shown = () => [...select.querySelectorAll(':scope > button > selectedcontent')].map(item => item.textContent)
+  expect(select.className).toBe('dt-select')
+  expect(shown()).toEqual(['Default'])
+  await act(async () => { set({ value: '', label: 'Default (Pro)', more: true }) })
+  expect(shown()).toEqual(['Default (Pro)'])
+  await act(async () => { set({ value: 'long', label: 'Default (Pro)', more: true }) })
+  expect(shown()).toEqual(['OpenCode / DeepSeek V4.1 Flash Free'])
+  expect([...select.options].map(option => option.value)).toEqual(['', 'long'])
+  await act(async () => { set({ value: '', label: 'Default', more: false }) })
+  expect(shown()).toEqual(['Default'])
+  expect(select.firstElementChild?.tagName).toBe('BUTTON')
+  act(() => { root.unmount() })
+  vi.unstubAllGlobals()
 })

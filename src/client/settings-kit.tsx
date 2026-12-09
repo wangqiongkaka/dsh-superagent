@@ -4,7 +4,7 @@ import { cloneElement, createContext, useContext, useEffect, useId, useLayoutEff
 import type { ApiResponse } from '../app/api.ts'
 import type { FieldSpec, Localized } from '../sources/kind.ts'
 import { usePoll, type HistoryView, type Settings, type SettingsView, type SourceView } from './api.ts'
-import { Button, DisclosureRow, Icon, InfoTip, Input, SegmentedControl, Switch } from './controls.tsx'
+import { Button, DisclosureRow, Icon, InfoTip, Input, SegmentedControl, Select, Switch } from './controls.tsx'
 import { useDraft } from './draft.tsx'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { settingsRoute } from './route.ts'
@@ -100,15 +100,15 @@ export function ModelField({ id, value, onChange, providerSelect = false }: {
     {error && <p className="dt-error">{t(providerSelect ? 'modelProviderCatalogError' : 'modelCatalogError', { error })}</p>}
     <div className="dt-grid3">
       {providerSelect ? <Field label={t('modelProvider')}>
-        <select className="dt-select" value={current.provider} onChange={event => set({ provider: event.target.value, model: '', effort: '' })}>
+        <Select value={current.provider} onChange={event => set({ provider: event.target.value, model: '', effort: '' })}>
           <option value="">{t('modelInherit')}</option>
           {current.provider && !catalog?.groups.some(group => group.id === current.provider) &&
             <option value={current.provider}>{current.provider}</option>}
           {catalog?.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
-        </select>
+        </Select>
       </Field> : input('provider', t('modelProvider'), t('modelInherit'))}
       {providerSelect ? <Field label={t('modelName')}>
-        <select className="dt-select" value={current.model} required={!!current.provider} disabled={!catalog || !!error || !current.provider}
+        <Select value={current.model} required={!!current.provider} disabled={!catalog || !!error || !current.provider}
           onChange={event => {
             const next = models.find(model => model.id === event.target.value)
             set({ model: event.target.value, effort: next?.reasoning?.efforts.some(effort => effort.id === current.effort) ? current.effort : '' })
@@ -116,15 +116,15 @@ export function ModelField({ id, value, onChange, providerSelect = false }: {
           <option value="">{t(current.provider ? 'modelChoose' : 'modelInherit')}</option>
           {current.model && !models.some(model => model.id === current.model) && <option value={current.model}>{current.model}</option>}
           {models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
-        </select>
+        </Select>
       </Field> : input('model', t('modelName'), t('modelInherit'))}
       {providerSelect ? <Field label={t('modelEffort')}>
-        <select className="dt-select" value={current.effort} disabled={!catalog || !!error || !current.provider || !current.model || !efforts.length && !current.effort}
+        <Select value={current.effort} disabled={!catalog || !!error || !current.provider || !current.model || !efforts.length && !current.effort}
           onChange={event => set({ effort: event.target.value })}>
           <option value="">{t('modelEffortDefault')}</option>
           {current.effort && !efforts.some(effort => effort.id === current.effort) && <option value={current.effort}>{current.effort}</option>}
           {efforts.map(effort => <option key={effort.id} value={effort.id}>{effort.name}</option>)}
-        </select>
+        </Select>
       </Field> : input('effort', t('modelEffort'), t('modelEffortDefault'))}
     </div>
     {!providerSelect && <datalist id={`${id}-providers`}>{catalog?.groups.map(group => <option key={group.id}
@@ -234,17 +234,17 @@ function RowsField({ field, value, saved, onChange, labels, refreshLabels }: {
       return <span key={column.key} className={labels[id] ? 'dt-row-label' : 'dt-row-label dt-mono'} title={id}>{labels[id] ?? id}</span>
     }
     if (column === key && choose) {
-      return <select key={column.key} className="dt-select" aria-label={choose} required value={id}
+      return <Select key={column.key} aria-label={choose} required value={id}
         onChange={event => change(event.target.value)}>
         <option value="" disabled>{choose}</option>
         {choices(id).map(([option, name]) => <option key={option} value={option}>{name}</option>)}
-      </select>
+      </Select>
     }
     if (column.type === 'select') {
-      return <select key={column.key} className="dt-select" aria-label={localized(t, column.label)} value={row[column.key] ?? ''}
+      return <Select key={column.key} aria-label={localized(t, column.label)} value={row[column.key] ?? ''}
         onChange={event => change(event.target.value)}>
         {column.options.map(option => <option key={option.value} value={option.value}>{localized(t, option.label)}</option>)}
-      </select>
+      </Select>
     }
     return <Input key={column.key} className={column.optional ? undefined : 'dt-mono'} aria-label={localized(t, column.label)}
       placeholder={localized(t, column.label)}
@@ -300,11 +300,11 @@ export function SourceField({ field, value, saved, fact, onChange, labels, refre
     </Field>
     case 'text': return <Field label={label} hint={hint} note={localized(t, fact)}>
       {field.choose && Object.keys(labels).length
-        ? <select className="dt-select" value={String(value ?? '')} onChange={event => onChange(event.target.value)}>
+        ? <Select value={String(value ?? '')} onChange={event => onChange(event.target.value)}>
           <option value="">{localized(t, field.choose)}</option>
           {value && !labels[String(value)] ? <option value={String(value)}>{String(value)}</option> : null}
           {Object.entries(labels).sort(byName).map(([option, name]) => <option key={option} value={option}>{name}</option>)}
-        </select>
+        </Select>
         : <Input value={String(value ?? '')} readOnly={field.readonly} pattern={field.pattern} spellCheck={false}
           onChange={event => onChange(event.target.value)} />}
     </Field>

@@ -3,7 +3,7 @@
  * Mirrors DSH ui-primitives markup and keyboard behavior without coupling to its internal package API.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type KeyboardEvent,
-  type ReactNode } from 'react'
+  type ReactNode, type SelectHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ')
@@ -129,6 +129,26 @@ export function SegmentedControl<V extends string>({ options, value, onChange, l
 export function Input({ icon, className, ...rest }: { icon?: ReactNode; className?: string } & InputHTMLAttributes<HTMLInputElement>) {
   return <span className={cx('dt-input', className)}>{icon !== undefined && <span
     className="dt-input-icon">{icon}</span>}<input {...rest} /></span>
+}
+
+/** A `.dt-select`; where the customizable select applies, its closed state shows the chosen label on one line, truncated. */
+export function Select({ className, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const ref = useRef<HTMLSelectElement>(null)
+  useLayoutEffect(() => {
+    const select = ref.current
+    if (!select || !globalThis.CSS?.supports?.('appearance', 'base-select')) return
+    // React 18 rejects <button> inside <select>, so the closed-state button stays outside React's tree.
+    let shown = select.querySelector(':scope > button > selectedcontent')
+    if (!shown) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      shown = button.appendChild(document.createElement('selectedcontent'))
+      select.prepend(button)
+    }
+    // <selectedcontent> follows a new selection but not an option relabelled in place, such as a default filled in later.
+    shown.textContent = select.selectedOptions[0]?.textContent ?? ''
+  })
+  return <select ref={ref} className={cx('dt-select', className)} {...rest} />
 }
 
 export function Switch({ checked, onChange, label,
