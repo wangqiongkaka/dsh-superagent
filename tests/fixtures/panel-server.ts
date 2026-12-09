@@ -37,7 +37,7 @@ export function actor(source: string, id: string, human = true): Actor {
 type TicketFields = Omit<TicketRow, 'stage' | 'action'>
 const TICKET = {
   id: 't1', title: '修复回归', state: 'open', actions: { retry: false, stop: true }, strength: 'explicit', ended: undefined,
-  attention: undefined, assignments: 1, inputs: 2, undelivered: 0, deliveryError: undefined, sessionId: 'worker-t1', directory: '/w/t1',
+  attention: undefined, assignments: 1, inputs: 2, undelivered: 0, deliveryError: undefined, sessionId: 'worker-t1', directory: '/w/t1', harness: 'dsh',
   summary: 'working on it', createdAt: '2026-09-22T00:00:00Z', updatedAt: '2026-09-23T00:00:00Z',
   threads: [{ key: 'github:42', source: 'github', title: '#42 Fix login', url: 'https://github.com/acme/widgets/pull/42',
     facts: { number: { value: '#42' }, ci: { label: { zh: 'CI 失败', en: 'CI failed' }, value: '1', problem: true } } }],
@@ -88,6 +88,8 @@ export interface PanelServer {
   models?: ApiResponse<'GET models'>
   /** The Harnesses the Provider offers workers; DSH, Codex and Claude Code when unset. */
   harnesses?: ApiResponse<'GET harnesses'>
+  /** Optional per-Harness live load snapshot returned inside `GET state`. */
+  harnessLoads?: StateView['load']['byHarness']
   masterId: string
   rebuildError?: string
   joined?: Record<string, string>; joining?: Record<string, string>
@@ -168,7 +170,8 @@ function sourceStatuses(): SourceStatusRow[] {
   })
 }
 const stateView = (): StateView => ({
-  setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers },
+  setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers,
+    byHarness: server.harnessLoads ?? {} },
   masterId: server.masterId, paused: server.settings.paused,
   // The panel does not read health; the service script does.
   health: {},

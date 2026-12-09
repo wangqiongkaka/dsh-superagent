@@ -1,11 +1,12 @@
 /** Execution status view (active Tickets and pause control) and Execution settings group (Executor capacity and workspace environment). */
 import { useRef, useState } from 'react'
 import { TICKET_FILTERS, type TicketFilter } from '../app/api.ts'
+import type { HarnessLoad } from '../executor/harness-load.ts'
 import { LIMITS } from '../limits.ts'
 import { usePoll, type SettingsView, type SourceView, type StateView } from './api.ts'
-import { DisclosureRow, Icon, InfoTip, Input, Pill, SegmentedControl } from './controls.tsx'
+import { DisclosureRow, Icon, InfoTip, Input, Pill } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
-import { usePanel } from './provider.tsx'
+import { usePanel, usePanelData } from './provider.tsx'
 import { TicketLine } from './rows.tsx'
 import { ConfigHistory, Field, Fields, ModelField, numberOf, useBlockDraft, useSettings } from './settings-kit.tsx'
 import { localized } from './text.ts'
@@ -73,17 +74,35 @@ function EnvironmentVariables({ groups, sources,
     </div>
   </DisclosureRow>
 }
+function harnessBadge(load: HarnessLoad | undefined, t: ReturnType<typeof usePanel>['t']): { label: string; tone?: 'warning'; title: string } | undefined {
+  if (!load || (!load.running && !load.queued && !load.throttled)) return undefined
+  const title = t('harnessLoadTitle', { running: load.running, queued: load.queued, throttled: load.throttled, score: load.score })
+  if (load.throttled > 0) return { label: t('harnessBusyThrottled'), tone: 'warning', title }
+  if (load.running > 0) return { label: t('harnessBusyRunning', { count: load.running }), title }
+  return { label: t('harnessBusyQueued', { count: load.queued }), title }
+}
+const selectedHarnesses = (executor: { harness: string; harnesses?: string[] }): string[] =>
+  executor.harnesses?.length ? executor.harnesses : [executor.harness]
 export function ExecutionSettings() {
   const { t, call } = usePanel()
+  const { state } = usePanelData()
   // The Harness Provider says which Harnesses run workers; polled, so one installed meanwhile shows up.
   const { data: harnesses } = usePoll(() => call('GET harnesses'), [], 60_000)
   const { blocks, environment, sources } = useSettings().settings
   // Keep raw user text (such as separators between blocked commands) in the draft and parse only on save.
   const executor = blocks.executor.value
-  const saved = { ...executor, maxWorkers: String(executor.maxWorkers), blockedCommands: executor.blockedCommands.join(' ') }
-  const draft = useBlockDraft('executor', saved, blocks.executor.revision,
-    value => ({ ...value, maxWorkers: numberOf(value.maxWorkers), blockedCommands: value.blockedCommands.split(/[\s,]+/).filter(Boolean) }))
+  const saved = { ...executor, harnesses: selectedHarnesses(executor), maxWorkers: String(executor.maxWorkers),
+    blockedCommands: executor.blockedCommands.join(' ') }
+  const draft = useBlockDraft('executor', saved, blocks.executor.revision, value => {
+    const picked = value.harnesses.length ? value.harnesses : [value.harness]
+    const { harnesses: _harnesses, ...rest } = value
+    return { ...rest, harness: picked[0]!, ...(picked.length > 1 ? { harnesses: picked } : {}),
+      maxWorkers: numberOf(value.maxWorkers), blockedCommands: value.blockedCommands.split(/[\s,]+/).filter(Boolean) }
+  })
   const value = draft.value
+  const selected = value.harnesses.length ? value.harnesses : [value.harness]
+  const [editingHarness, setEditingHarness] = useState(selected[0]!)
+  const activeHarness = selected.includes(editingHarness) ? editingHarness : selected[0]!
   const edit = (next: Partial<typeof value>) => draft.edit({ ...value, ...next })
   const prepare = useRef<HTMLTextAreaElement>(null)
   const insert = (key: string) => {
@@ -92,23 +111,57 @@ export function ExecutionSettings() {
     edit({ prepare: `${value.prepare.slice(0, at)}"$${key}"${value.prepare.slice(to)}` })
     requestAnimationFrame(() => { field?.focus(); const caret = at + key.length + 3; field?.setSelectionRange(caret, caret) })
   }
+  // Keep any saved Harness the Provider no longer offers visible so the panel never swaps it silently.
+  const options = [
+    ...(harnesses ?? []).map(({ id, label }) => ({ id, label })),
+    ...selected.filter(id => !harnesses?.some(option => option.id === id))
+      .map(id => ({ id, label: harnesses ? t('harnessUnavailableOption', { name: id }) : id })),
+  ]
+  const labelOf = (id: string) => options.find(option => option.id === id)?.label ?? id
+  const toggleHarness = (id: string) => {
+    if (selected.includes(id)) {
+      if (selected.length <= 1) return
+      const next = selected.filter(item => item !== id)
+      edit({ harness: next[0]!, harnesses: next })
+      if (activeHarness === id) setEditingHarness(next[0]!)
+      return
+    }
+    const next = [...selected, id]
+    edit({ harness: next[0]!, harnesses: next })
+    setEditingHarness(id)
+  }
+  const byHarness = state?.load.byHarness ?? {}
   return <div className="dt-form">
     <form className="dt-form" onSubmit={event => { void draft.submit(event) }}>
       <Fields disabled={draft.busy}>
         <div className="dt-form dt-block">
           <h2 className="dt-block-title">{t('term.executor')}<InfoTip text={t('executorIntro')} /></h2>
-          <Field label={t('executorHarness')} hint={t('executorHarnessHint')}>
-            <SegmentedControl wrap label={t('executorHarness')} value={value.harness} onChange={harness => edit({ harness })}
-              options={[...(harnesses ?? []).map(({ id, label }) => ({ value: id, label })),
-                // A saved Harness the Provider no longer offers stays visible, so the panel never swaps it silently.
-                ...harnesses?.some(option => option.id === value.harness) ? [] : [{ value: value.harness,
-                  label: harnesses ? t('harnessUnavailableOption', { name: value.harness }) : value.harness }]]} />
+          <Field label={t('executorHarness')} hint={t('executorHarnessHint')}
+            note={selected.length > 1 ? t('executorHarnessMultiHint', { count: selected.length }) : undefined}>
+            <div role="group" aria-label={t('executorHarness')} className="dt-harness-list">
+              {options.map(option => {
+                const checked = selected.includes(option.id)
+                const last = checked && selected.length === 1
+                const badge = harnessBadge(byHarness[option.id], t)
+                const title = [badge?.title, last ? t('executorHarnessLastOne') : undefined].filter(Boolean).join(' · ') || undefined
+                return <button key={option.id} type="button" role="checkbox" aria-checked={checked} aria-disabled={last || undefined}
+                  className="dt-harness-item" title={title} onClick={() => toggleHarness(option.id)}>
+                  <span className="dt-harness-check" aria-hidden="true">{checked && <Icon name="check" size={11} />}</span>
+                  <span>{option.label}</span>
+                  {badge && <span className="dt-harness-load" data-tone={badge.tone}>{badge.label}</span>}
+                </button>
+              })}
+            </div>
           </Field>
-          {value.harness === 'dsh' ? <Section title={t('executorModel')} hint={t('executorModelHint')}><ModelField id="dt-worker-model" value={value.model}
-            onChange={model => edit({ model })} /></Section> : <Section title={t('executorModel')}>
-              <HarnessModelField key={value.harness} harness={value.harness} value={value.harnessModels?.[value.harness] ?? {}}
-                onChange={selection => edit({ harnessModels: { ...value.harnessModels, [value.harness]: selection } })} />
-            </Section>}
+          <Section title={t('executorModel')} hint={activeHarness === 'dsh' ? t('executorModelHint') : undefined}>
+            {selected.length > 1 && <div role="tablist" aria-label={t('executorModel')} className="dt-subtabs dt-row-tabs">
+              {selected.map(id => <button key={id} type="button" role="tab" aria-selected={id === activeHarness} className="dt-subtab"
+                onClick={() => setEditingHarness(id)}>{labelOf(id)}</button>)}
+            </div>}
+            {activeHarness === 'dsh' ? <ModelField id="dt-worker-model" value={value.model} onChange={model => edit({ model })} />
+              : <HarnessModelField key={activeHarness} harness={activeHarness} value={value.harnessModels?.[activeHarness] ?? {}}
+                  onChange={selection => edit({ harnessModels: { ...value.harnessModels, [activeHarness]: selection } })} />}
+          </Section>
           <Field label={t('maxWorkers')} hint={t('maxWorkersHint')}>
             <Input type="number" min={LIMITS.maxWorkers.min} max={LIMITS.maxWorkers.max} required value={value.maxWorkers}
               onChange={event => edit({ maxWorkers: event.target.value })} />

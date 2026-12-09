@@ -2,6 +2,7 @@
 import type { FieldSpec } from '../sources/kind.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { KV } from '../kv.ts'
+import { executorHarnesses } from '../policy.ts'
 import type { Store, SettingsVersion } from './store.ts'
 
 type SourceSettings = SettingsVersion['settings']['sources'][string]
@@ -69,7 +70,8 @@ function settingsChanges(before: SettingsVersion['settings'], after: SettingsVer
   for (const harness of new Set([...Object.keys(before.executor.harnessModels ?? {}), ...Object.keys(after.executor.harnessModels ?? {})])) {
     if (!same(before.executor.harnessModels?.[harness], after.executor.harnessModels?.[harness])) changes.push({ code: 'executorHarnessModel', name: harness })
   }
-  if (before.executor.harness !== after.executor.harness) changes.push({ code: 'executorHarness', from: before.executor.harness, to: after.executor.harness })
+  const beforeHarnesses = executorHarnesses(before.executor), afterHarnesses = executorHarnesses(after.executor)
+  if (!same(beforeHarnesses, afterHarnesses)) changes.push({ code: 'executorHarness', from: beforeHarnesses.join(', '), to: afterHarnesses.join(', ') })
   if (before.executor.maxWorkers !== after.executor.maxWorkers) changes.push({ code: 'maxWorkers', from: before.executor.maxWorkers, to: after.executor.maxWorkers })
   if (before.paused !== after.paused) changes.push({ code: after.paused ? 'paused' : 'resumed' })
   if (before.executor.directory !== after.executor.directory) changes.push({ code: 'executionDirectory', from: before.executor.directory, to: after.executor.directory })

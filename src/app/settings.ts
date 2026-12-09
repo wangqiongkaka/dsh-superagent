@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
 import { UserError, type EngineForSettings } from '../core/index.ts'
-import { EvalConfigSchema, ExecutorConfigSchema, PolicyConfigSchema, SettingsSchema, policyEffects, policyVersion } from '../policy.ts'
+import { EvalConfigSchema, ExecutorConfigSchema, PolicyConfigSchema, SettingsSchema, executorHarnesses, policyEffects, policyVersion } from '../policy.ts'
 import type { Settings as SettingsValue, SettingsBlock, SettingsOrigin, SettingsSave } from '../policy.ts'
 import type { SourceHost } from '../sources/host.ts'
 import type { HealthBoard, HealthEntry } from '../infra/health.ts'
@@ -23,7 +23,7 @@ import { validateRepositoryBindings, type ResolvedRepository } from '../reposito
 export class SettingsConflict extends Error {}
 const now = (): string => new Date().toISOString()
 /** Executor settings that control shell execution paths, prepare commands, and command shims. */
-const environment = ({ executor }: SettingsValue) => JSON.stringify([executor.harness, executor.directory, executor.prepare, executor.blockedCommands])
+const environment = ({ executor }: SettingsValue) => JSON.stringify([executorHarnesses(executor), executor.directory, executor.prepare, executor.blockedCommands])
 const repositoryBindings = (settings: SettingsValue) => JSON.stringify([settings.sources.feishu?.config.directRepositories ?? '', settings.sources.feishu?.config.directPrimaryRepository ?? '',
   ((settings.sources.feishu?.config.chats ?? []) as { chatId: string; repositories?: string; primaryRepository?: string }[]).filter(chat => chat.repositories || chat.primaryRepository).map(chat => [chat.chatId, chat.repositories, chat.primaryRepository])])
 
@@ -162,8 +162,10 @@ export class Settings {
     const current = store.settings()
     const candidate = rules.merge(current, parsed, id)
     if (kind === 'source') validateRepositoryBindings(candidate)
-    const model = block === 'eval' ? candidate.eval.model : block === 'executor' && candidate.executor.harness === 'dsh' ? candidate.executor.model : null
-    const previous = block === 'eval' ? current.eval.model : block === 'executor' ? current.executor.model : null
+    const currentHarnesses = executorHarnesses(current.executor)
+    const nextHarnesses = executorHarnesses(candidate.executor)
+    const model = block === 'eval' ? candidate.eval.model : block === 'executor' && nextHarnesses.includes('dsh') ? candidate.executor.model : null
+    const previous = block === 'eval' ? current.eval.model : block === 'executor' && currentHarnesses.includes('dsh') ? current.executor.model : null
     let resolvedModel: ModelSelection | undefined
     if (model && JSON.stringify(model) !== JSON.stringify(previous)) {
       try { resolvedModel = await resolveRoleModel(this.host.context, model) }
@@ -171,15 +173,17 @@ export class Settings {
     }
     rules.guard?.(current, candidate, origin)
     if (block === 'executor') {
-      const { harness: chosen } = candidate.executor
-      // A newly chosen Harness must be one the Provider runs workers on; one kept from before stays, so saving other fields works.
-      if (chosen !== current.executor.harness && !(await sessions.harnesses()).some(option => option.id === chosen)) {
-        throw new UserError('harnessUnavailable', { harness: chosen })
+      const added = nextHarnesses.filter(harness => !currentHarnesses.includes(harness))
+      // Newly chosen Harnesses must be ones the Provider runs workers on; ones kept from before stay, so saving other fields works.
+      if (added.length) {
+        const offered = new Set((await sessions.harnesses()).map(option => option.id))
+        const missing = added.find(harness => !offered.has(harness))
+        if (missing) throw new UserError('harnessUnavailable', { harness: missing })
       }
       for (const harness of Object.keys(candidate.executor.harnessModels ?? {})) {
         const selection = candidate.executor.harnessModels?.[harness]
         if (selection && Object.keys(selection).length && (JSON.stringify(selection) !== JSON.stringify(current.executor.harnessModels?.[harness])
-          || candidate.executor.harness === harness && current.executor.harness !== harness)) {
+          || nextHarnesses.includes(harness) && !currentHarnesses.includes(harness))) {
           try { await sessions.validateSelection(harness, selection) }
           catch (error) { throw new UserError('modelUnavailable', { block, error: error instanceof Error ? error.message : String(error) }) }
         }

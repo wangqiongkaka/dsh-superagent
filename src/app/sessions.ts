@@ -100,8 +100,16 @@ function noWait({ name, arguments: input }: { name: string; arguments: unknown }
  * Feeds session events into `RetryHealth` to report model budget waits on the `models` `HealthEntry`, and durably records which prompt revisions each session has worked under in `Store` (`KV.sessions.prompts`) to authorize prompt version reads.
  */
 export class Sessions {
+  /** Latest Harness IDs reported by the Harness Provider; cleared if the Provider service disposes. */
+  private offeredHarnesses?: ReadonlySet<string>
   /** The Harnesses workers may run on, as the Harness Provider in this Profile offers them. */
-  harnesses() { return harnessOptions(this.host.context) }
+  async harnesses() {
+    const options = await harnessOptions(this.host.context)
+    this.offeredHarnesses = new Set(options.map(option => option.id))
+    return options
+  }
+  /** Cached set of Harness IDs most recently reported by the Harness Provider, or undefined before the first read. */
+  availableHarnesses(): ReadonlySet<string> | undefined { return this.offeredHarnesses }
   async models(harness: ExternalHarness) {
     const bridge = configurableHarness(this.host.context)
     // Prefer `dispatchModels` (current Provider contract); fall back to `models` with `harness` for older Providers.
@@ -150,8 +158,10 @@ export class Sessions {
     this.ctx.inject(['harness' as never], async child => {
       // Reinstall ahead of the provider's interceptor when the provider is reloaded.
       guardEnded(child)
+      child.effect(() => () => { this.offeredHarnesses = undefined })
       const bridge = harnessOf(child)
       if (this.host.closing() || typeof bridge?.manageSession !== 'function') return
+      void this.harnesses().catch(() => {})
       const current = await this.ctx.sessionController.resolveAgent(this.host.masterId as SessionId)
       if (!('error' in current)) await bridge.manageSession(this.host.masterId, { owner: 'dsh-superagent', harness: 'dsh' })
     })
