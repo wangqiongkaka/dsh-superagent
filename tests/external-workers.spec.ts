@@ -220,3 +220,26 @@ it('reads external Harness models via dispatchModels when offered and falls back
   expect(await h.runtime.sessions.models('codex')).toEqual(catalog)
   expect(legacyModels).toHaveBeenCalledExactlyOnceWith({ sessionId: h.runtime.masterId, harness: 'codex' })
 })
+
+it('lets a worker finish its own post-report step after ending a ticket, while still blocking new turns, steers, and stopped tickets', async () => {
+  h = await startRuntime()
+  const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '排查原因'))
+  const agent = h.ctx.agents.get(SessionId(sessionId))!
+  const step = (stepNum: number, messages: unknown[] = []) => Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
+    agent, messages: messages as never, turn: 1, step: stepNum, signal: new AbortController().signal,
+  }, async () => ({ kind: 'enter', messages: [] })))
+  h.runtime.engine.report(ticket.id, { state: 'ready', summary: '排查完成', publicReply: '排查完成' })
+  expect(h.runtime.store.tickets.get(ticket.id)?.ended).toMatchObject({ by: 'executor', outcome: 'completed' })
+  // Post-report continuation step in the same turn finishes cleanly without a spurious turn error.
+  await expect(step(2)).resolves.toEqual({ kind: 'enter', messages: [] })
+  // Any new turn or incoming message in the ended session is still rejected.
+  await expect(step(1)).rejects.toThrow('该工单已结束，原会话仅供查看')
+  await expect(step(2, [{ id: 'm1' }])).rejects.toThrow('该工单已结束，原会话仅供查看')
+  // A human-stopped ticket still blocks even a continuation step.
+  const second = await h.acceptedTicket(feishu('2', '停止任务'))
+  const secondAgent = h.ctx.agents.get(SessionId(second.sessionId))!
+  h.runtime.engine.stopTicket(second.ticket.id)
+  await expect(Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
+    agent: secondAgent, messages: [], turn: 1, step: 2, signal: new AbortController().signal,
+  }, async () => ({ kind: 'enter', messages: [] })))).rejects.toThrow('该工单已结束，原会话仅供查看')
+})

@@ -138,6 +138,8 @@ export class Sessions {
     const guardEnded = (scope: Context) => scope.on('agent/pre-step', (payload, next) => {
       if (this.bindings.get(payload.agent)?.master && payload.agent.id !== this.host.masterId) throw new UserError('masterChanged')
       const ticket = this.ticketOf(payload.agent)
+      // Let a worker's own ready/dropped turn finish its post-report step cleanly; tools stay blocked by workOnly.
+      if (ticket?.ended?.by === 'executor' && payload.step > 1 && payload.messages.length === 0) return next()
       if (ticket?.ended) throw new Error('该工单已结束，原会话仅供查看。请回到来源话题发送后续请求，由工单流程确认是否继续执行。')
       if (ticket && !this.worktreesReady(ticket))
         throw new Error('该 worktree 尚未完成准备或正由同话题其他工单使用，请等待工作区调度后继续。')
