@@ -5,9 +5,10 @@ import { checkedReplyText } from '../infra/text.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { FAILURES_BEFORE_ERROR, Later, type Effects } from './effects.ts'
 import type { Store } from './store.ts'
+import { KV } from '../kv.ts'
 
 export interface OutboxHost {
-  readonly store: Pick<Store, 'atomic' | 'receipts'>
+  readonly store: Pick<Store, 'atomic' | 'receipts' | 'set'>
   readonly effects: Pick<Effects, 'enqueue' | 'cancel' | 'handle' | 'idle'>
   readonly sources: Pick<SourceRegistry, 'instance' | 'channelAllowed' | 'send'>
   readonly commands: Commands
@@ -47,6 +48,12 @@ export class Outbox implements OutboxPort {
     // A permanently unreachable target (such as a recalled message or deleted Issue) settles as `channelGone` so its receipt prevents retries.
     const result = await sources.send(receipt, commands)
     if (result === 'waiting') throw new Later('The Source is not installed')
-    store.receipts.settle(receipt, result === 'gone' ? 'channelGone' : 'sent')
+    store.atomic(() => {
+      const { channel } = receipt
+      if (receipt.kind === 'acknowledgement' && typeof result === 'object' && channel.address.messageId) {
+        store.set(KV.outbox.acknowledgement(channel.source, channel.thread, result.messageId), channel.address.messageId)
+      }
+      store.receipts.settle(receipt, result === 'gone' ? 'channelGone' : 'sent')
+    })
   }
 }

@@ -157,8 +157,8 @@ export class Tickets extends EnginePart {
    * Stops a ticket on behalf of a human, ending any active assignments.
    * @throws UserError when the ticket is unknown.
    */
-  stop(ticketId: string, reason?: string): Ticket {
-    this.end(ticketId, 'human', 'stopped', this.now(), reason)
+  stop(ticketId: string, reason?: string, requestedBy?: Trigger): Ticket {
+    this.end(ticketId, 'human', 'stopped', this.now(), reason, requestedBy)
     return this.require(ticketId)
   }
   /**
@@ -342,7 +342,7 @@ export class Tickets extends EnginePart {
    * ends the ticket included (see `readBefore`), and neither acknowledged, answered nor handed back: one may have come while
    * the worker wrote the report that ends the ticket, or after its turn ended, and either way it can no longer hand it back.
    */
-  end(ticketId: string, by: TicketEndBy, outcome: TicketOutcome, at = this.now(), reason?: string): void {
+  end(ticketId: string, by: TicketEndBy, outcome: TicketOutcome, at = this.now(), reason?: string, requestedBy?: Trigger): void {
     const ticket = this.require(ticketId)
     if (!liveTicket(ticket)) return
     const stopping = ticket.assignments.filter(assignment => assignment.state !== 'ended')
@@ -358,7 +358,7 @@ export class Tickets extends EnginePart {
     // The Assignments the end stops end with it; the ticket's end says why.
     for (const assignment of stopping) { assignment.state = 'ended'; assignment.endedAt = at }
     this.repo.tickets.save(ticket)
-    if (by === 'human' && outcome === 'stopped') this.replies.reportStopped(ticket)
+    if (by === 'human' && outcome === 'stopped') this.replies.reportStopped(ticket, requestedBy)
     this.letGo(ticketId, waiting, left)
     this.emit('ticket.ended', { ticketId, by, outcome, ...why })
     for (const assignment of stopping) this.options.executor.stop(ticket, assignment, reason ?? outcome)
