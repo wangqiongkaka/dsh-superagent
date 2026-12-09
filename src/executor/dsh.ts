@@ -466,7 +466,15 @@ export class DshExecutor implements Executor {
     const sessionId = assignmentSessionId(ticket.id, assignment)
     this.host.store.afterCommit(() => {
       this.settling.get(ticket.id)?.abort()
-      if (!ownTurn) this.host.context.agents.get(sessionId as SessionId)?.cancel({ kind: 'user' }, { keepInbox: false })
+      const agent = this.host.context.agents.get(sessionId as SessionId)
+      if (!ownTurn) agent?.cancel({ kind: 'user' }, { keepInbox: false })
+      else if (agent) {
+        // Drop unconsumed orchestrator relays (e.g. steers queued while an external Harness ran its own turn)
+        // so they do not wake a spurious error turn once the worker's final turn completes.
+        for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
+          if (message.source.kind === 'dsh-superagent') agent.inbox.remove(message.id)
+        }
+      }
       // Its shell jobs and subagents stop with it, also those of a worker that ends its own turn.
       this.stopWork(ticket.id, sessionId, reason, false, !!ticket.ended)
       this.track(ticket.id, this.host.sessions.endWorker(sessionId, assignment.id, ownTurn))

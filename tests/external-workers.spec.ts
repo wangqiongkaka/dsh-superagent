@@ -369,3 +369,25 @@ it('switches Harness on retry in a fresh Session on the same workspace, preserve
   expect(onDsh.execution?.sessionId).toBe(thirdSession)
   expect(bridge.manageSession).toHaveBeenCalledWith(thirdSession, { owner: 'dsh-superagent', harness: 'dsh' })
 })
+
+it('clears unconsumed dsh-superagent inbox messages when a worker ends its own ticket, while keeping user-typed messages', async () => {
+  h = await startRuntime()
+  const bridge = { manageSession: vi.fn(async () => {}), releaseManagedSession: vi.fn(async () => {}) }
+  h.ctx.reflect.provide('harness' as never, bridge)
+  const settings = h.runtime.store.settings()
+  h.runtime.store.saveSettings({ ...settings, executor: { ...settings.executor, harness: 'codex' } })
+  const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '排查原因'))
+  const agent = h.ctx.agents.get(SessionId(sessionId))!
+  // Simulate an external Harness running its turn while orchestrator steer messages sit unconsumed in agent.inbox.
+  await h.runtime.sessions.prompt(sessionId, 'stale-steer', 'follow-up payload', 'steer')
+  const userMessage = { id: 'user-msg-1', role: 'user', content: [{ type: 'text', text: '人工输入' }], source: { kind: 'user', rpcId: 'r1' } } as never
+  agent.followup(userMessage)
+  expect(agent.inbox.nextStep.some(item => item.source.kind === 'dsh-superagent')).toBe(true)
+
+  h.runtime.engine.report(ticket.id, { state: 'ready', summary: '排查完成', publicReply: '排查完成' })
+
+  // Unconsumed dsh-superagent relays are removed so DSH does not start a spurious post-end error turn.
+  expect([...agent.inbox.nextStep, ...agent.inbox.nextTurn].filter(item => item.source.kind === 'dsh-superagent')).toEqual([])
+  // A person's own typed message stays in the inbox so the guard can inform them directly.
+  expect(agent.inbox.nextTurn.map(item => item.id)).toContain('user-msg-1')
+})
