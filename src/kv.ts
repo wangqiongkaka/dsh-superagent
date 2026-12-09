@@ -38,6 +38,8 @@ export const KV = {
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */
   queues: { relays: record<{ id: string; text: string }[]>('relay-queue'), unsubscribed: record<string[]>('subscription-results'),
     prompts: record<number | null>('prompt-notification'), settings: record<number | null>('settings-notification') },
+  /** Outbox: sent acknowledgement's remote message ID, scoped to its conversation, points to the original message. */
+  outbox: { acknowledgement: family<string, [source: string, thread: string, messageId: string]>('acknowledgement-message:') },
   /** Per-Source resolved display names mapping a named ID (such as a Feishu chat ID) to its display name. */
   sources: { labels: family<Record<string, string>, [source: string]>('source-labels:') },
   /**

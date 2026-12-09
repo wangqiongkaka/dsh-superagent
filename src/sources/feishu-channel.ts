@@ -3,7 +3,7 @@ import type { OutboundMessage } from '../core/index.ts'
 import { CliError } from '../infra/commands.ts'
 import { checkedImText, checkedReplyText } from '../infra/text.ts'
 import type { SourceContext } from './host.ts'
-import type { ChannelLink, ChannelLinks } from './kind.ts'
+import type { ChannelDelivery, ChannelLink, ChannelLinks } from './kind.ts'
 import { feishuTriggerId } from './feishu-trigger.ts'
 import { questionCard } from './feishu-card.ts'
 import type { FeishuConfig } from './feishu.ts'
@@ -21,17 +21,17 @@ const gone = (error: unknown): boolean => error instanceof CliError && error.cod
  * Prefers threaded replies, falling back to a plain quoted reply on Feishu error 2200 with the same idempotency key. With
  * question cards on, a question with options goes out as a card; when Feishu rejects the card, its complete text goes instead.
  */
-export async function sendFeishu(host: Pick<SourceContext, 'commands'>, message: OutboundMessage, config?: Pick<FeishuConfig, 'cards'>): Promise<'sent' | 'gone'> {
+export async function sendFeishu(host: Pick<SourceContext, 'commands'>, message: OutboundMessage, config?: Pick<FeishuConfig, 'cards'>): Promise<ChannelDelivery> {
   const messageId = message.channel.address.messageId
   if (!messageId) throw new Error('Missing Feishu reply target')
   const text = message.kind === 'acknowledgement' ? checkedImText(message.text) : checkedReplyText(message.text)
   const reply = async (threaded: string[], plain: string[]) => {
     const base = ['im', '+messages-reply', '--message-id', messageId, '--idempotency-key', message.id]
-    try { await host.commands.lark([...base, ...threaded, '--reply-in-thread']) }
+    try { return await host.commands.lark<{ message_id?: unknown }>([...base, ...threaded, '--reply-in-thread']) }
     catch (error) {
       // Some live messages reject thread creation with 2200 while a plain quoted reply succeeds.
       if (!(error instanceof CliError) || error.code !== 2200) throw error
-      await host.commands.lark([...base, ...plain])
+      return host.commands.lark<{ message_id?: unknown }>([...base, ...plain])
     }
   }
   try {
@@ -44,7 +44,10 @@ export async function sendFeishu(host: Pick<SourceContext, 'commands'>, message:
         if (!(error instanceof CliError) || error.code === undefined || error.code === 99991400 || gone(error)) throw error
       }
     }
-    await reply(['--markdown', text], ['--text', text])
+    const sent = await reply(['--markdown', text], ['--text', text])
+    if (message.kind === 'acknowledgement' && typeof sent?.message_id === 'string' && /^om_[a-zA-Z0-9_-]+$/.test(sent.message_id)) {
+      return { messageId: sent.message_id }
+    }
   }
   catch (error) {
     if (gone(error)) return 'gone'

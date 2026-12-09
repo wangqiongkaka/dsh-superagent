@@ -15,7 +15,7 @@ export type ReceiveResult = 'stored' | 'duplicate' | 'filtered'
 export class Intake extends EnginePart {
   constructor(options: EngineOptions, private readonly tickets: Tickets) { super(options) }
 
-  receive(received: Trigger): ReceiveResult {
+  receive(received: Trigger, assess = true): ReceiveResult {
     // Normalize source timestamps (such as GitHub whole seconds) to canonical ISO form.
     const trigger = { ...received, at: isoTime(received.at) }
     if (!trigger.threads.length) throw new Error('A trigger must belong to at least one thread')
@@ -48,9 +48,9 @@ export class Intake extends EnginePart {
         ...followed ? { context: true } : {} })
     }
     const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
-    const disposition = { fanout, ...context.length ? { context } : {}, at }
+    const disposition = { fanout, ...context.length ? { context } : {}, ...assess ? {} : { withdrawn: {} }, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
-    this.queueForEval(trigger)
+    if (assess) this.queueForEval(trigger)
     for (const ticketId of fanout) this.tickets.wake(ticketId)
     this.emit('trigger.received', { triggerId: trigger.id, threads: trigger.threads.map(threadKey) })
     return 'stored'

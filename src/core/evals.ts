@@ -2,12 +2,12 @@
 import { key } from './ids.ts'
 import { UserError } from './errors.ts'
 import { liveTicket, threadKey } from './model.ts'
-import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, Strength, Thread, Trigger } from './model.ts'
+import type { Decision, DecisionKind, Evaluation, Mandate, MandateBasis, RequestRevision, Strength, Thread, Ticket, Trigger } from './model.ts'
 import type { AssessmentOutcome, Candidate, Policy } from './ports.ts'
 import { said, type Reason } from './reasons.ts'
 import { EnginePart, type EngineOptions } from './part.ts'
 import type { Tickets } from './tickets.ts'
-import type { Declined, Replies } from './replies.ts'
+import type { Declined, Replies, RevisionReply } from './replies.ts'
 
 /** An outcome for the Eval that holds a Trigger; `evalId` names the Eval it was judged for, so a later Eval refuses it. */
 export type Outcome = AssessmentOutcome & { evalId?: string }
@@ -122,6 +122,71 @@ export class Evals extends EnginePart {
     this.emit('eval.started', { evalId, threadKey: thread.key, triggerIds: thread.evaluating.triggerIds, strength: strongest.strength })
     this.options.assessor.request(this.candidateOf(thread))
   }
+  /** Revoke a request version before routing, or stop only the work whose origin this author explicitly cancelled. */
+  revise(command: Trigger, { targetId, replacement }: RequestRevision): { reply: RevisionReply | 'stopped'; replacement?: Trigger; ticket?: Ticket } {
+    let target = targetId ? this.repo.triggers.get(targetId) : undefined
+    if (!target?.human || target.source !== command.source || !target.channel || !command.channel
+      || target.channel.thread !== command.channel.thread) return { reply: 'noTarget' }
+    if (target.actor.id !== command.actor.id || target.actor.source !== command.actor.source) return { reply: 'notAuthor' }
+
+    let disposition = this.repo.triggers.disposition(target.id)
+    while (disposition?.withdrawn?.replacedBy) {
+      target = this.repo.triggers.get(disposition.withdrawn.replacedBy)
+      if (!target) return { reply: 'notCurrent' }
+      disposition = this.repo.triggers.disposition(target.id)
+    }
+    if (!disposition || disposition.filtered || disposition.withdrawn || Date.parse(command.at) < Date.parse(target.at)) return { reply: 'notCurrent' }
+    if (replacement !== undefined && !replacement.trim()) return { reply: 'empty' }
+    const accepted = this.accepted(threadKey(target.threads[0]!)).get(target.id)?.ticketId
+    const ticketId = accepted ?? disposition.fanout[0] ?? disposition.acked?.[0]
+    const ticket = ticketId ? this.repo.tickets.get(ticketId) : undefined
+    if (ticket) {
+      // A batch's primary message lends authority, but is not proof that the other messages were only context.
+      if (ticket.origin.triggerId !== target.id || ticket.origin.triggerIds.length !== 1) return { reply: 'followup', ticket }
+      if (!liveTicket(ticket)) return { reply: 'ended', ticket }
+      if (replacement !== undefined) return { reply: 'tooLate', ticket }
+      this.repo.triggers.saveDisposition(target.id, { ...disposition, withdrawn: {} })
+      this.tickets.stop(ticket.id, 'Original request cancelled', command)
+      return { reply: 'stopped' }
+    }
+    this.withdraw(target)
+    const held = this.holding(target.id)
+    const evaluation = held?.evaluating
+    // A policy change or timeout may already have moved an old candidate's peers out of the active Eval.
+    const thread = threadKey(target.threads[0]!)
+    const peers = new Set(this.repo.decisions.byThread(thread).filter(item => item.triggerIds.includes(target.id)).flatMap(item => item.triggerIds))
+    if (disposition.evalId) {
+      for (const id of this.repo.threads.get(thread)?.pending ?? []) {
+        if (this.repo.triggers.disposition(id)?.evalId === disposition.evalId) peers.add(id)
+      }
+    }
+    if (held && evaluation) {
+      this.finish(held, evaluation, { kind: 'ignore', reason: [{ code: 'requestRevised', triggerId: target.id }] })
+      for (const id of evaluation.triggerIds) {
+        if (id === target.id) continue
+        peers.add(id)
+        this.queueForEval(this.repo.triggers.get(id)!)
+      }
+    }
+    peers.delete(target.id)
+    for (const id of peers) {
+      const peer = this.repo.triggers.disposition(id)
+      if (peer) this.repo.triggers.saveDisposition(id, { ...peer, requiresEvalId: true })
+    }
+    const revised = replacement === undefined ? undefined : {
+      ...command, threads: target.threads, text: replacement, ...target.addressed ? { addressed: target.addressed } : {},
+    }
+    const prior = this.repo.triggers.disposition(target.id)!
+    this.repo.triggers.saveDisposition(target.id, { ...prior, withdrawn: revised ? { replacedBy: revised.id } : {} })
+    return revised ? { reply: 'corrected', replacement: revised } : { reply: 'cancelled' }
+  }
+  /** Old batch decisions must not apply directly or to a later candidate for another message in that batch. */
+  checkRevision(triggerId: string, evalId: string | undefined): void {
+    const disposition = this.repo.triggers.disposition(triggerId)
+    if (disposition?.withdrawn) throw new UserError('withdrawnTrigger')
+    if (disposition?.requiresEvalId && !evalId) throw new UserError('freshCandidateRequired')
+    if (evalId && this.holding(triggerId)?.evaluating?.id !== evalId) throw new UserError('evalFinished', { eval: evalId })
+  }
   /** The candidate of the Eval that holds `triggerId`, or undefined while no Eval holds it. */
   candidate(triggerId: string): Candidate | undefined {
     const thread = this.holding(triggerId)
@@ -137,8 +202,8 @@ export class Evals extends EnginePart {
     const trigger = this.repo.triggers.get(triggerId)
     if (!trigger) throw new UserError('unknownTrigger')
     if (this.repo.triggers.disposition(triggerId)?.deleted) throw new UserError('deletedTrigger')
+    this.checkRevision(triggerId, outcome.evalId)
     const held = this.holding(triggerId)
-    if (outcome.evalId && held?.evaluating?.id !== outcome.evalId) throw new UserError('evalFinished', { eval: outcome.evalId })
     // Prevent a replayed trigger that already created a ticket from spawning a second one.
     const earlier = outcome.kind === 'accept' ? this.accepted(threadKey(trigger.threads[0]!)).get(triggerId) : undefined
     if (earlier) {
@@ -173,7 +238,7 @@ export class Evals extends EnginePart {
   private requeue(triggerId: string): boolean {
     const trigger = this.repo.triggers.get(triggerId)
     if (!trigger) throw new UserError('unknownTrigger')
-    if (this.holding(triggerId)) return false
+    if (this.repo.triggers.disposition(triggerId)?.withdrawn || this.holding(triggerId)) return false
     this.queueForEval(trigger)
     // A person's re-evaluation takes back an earlier deletion.
     const { deleted: _deleted, ...disposition } = this.repo.triggers.disposition(triggerId) ?? { fanout: [], at: this.now() }

@@ -127,6 +127,17 @@ Threads followed only for context still deliver automatic events, but do not giv
 
 Sources poll subscribed Threads while a live Ticket subscribes, and for two weeks after the later of the last Trigger and the subscribing Tickets' end. Afterwards, messages arrive only through ordinary intake: GitHub notifications or Feishu live events.
 
+## Cancel or correct a Feishu request
+
+The person who sent the request can **reply directly** to it or its bot acknowledgement in the same chat:
+
+- `取消` / `cancel` cancels the request.
+- `更正：完整的新请求` / `correct: complete new request` replaces it with the full text, not a patch. Use the bot's reply to confirm the outcome.
+
+Before routing, a cancelled request starts no Ticket. A correction is assessed again under the current Policy; the original version cannot be routed or replayed, and any other messages from its old candidate are reassessed separately from the withdrawn text. Replies to a bot acknowledgement require one sent by a version that records its Feishu message ID. Reply to the original request if the acknowledgement is older or the reply target cannot be resolved.
+
+Once a request has already become the sole origin of a Ticket, cancellation stops it; a correction does not start another one or modify the dispatched task. For an already attached message or a message dispatched in a shared batch, neither command stops the whole Ticket. To stop the entire Ticket in that case, ask for that explicitly through the normal stop flow. Stopping does not undo external actions. Native Feishu recall and message edits do not perform these commands.
+
 ## Failure and recovery
 
 ### Executor blocked or failed

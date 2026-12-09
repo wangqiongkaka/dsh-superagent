@@ -1,5 +1,5 @@
 /** Coordinates periodic and on-demand orchestration passes that drive due effects and Engine evaluations. */
-import type { Engine, ReceiveResult, Trigger } from '../core/index.ts'
+import type { Engine, ReceiveResult, RequestRevision, Trigger } from '../core/index.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import type { Effects } from './effects.ts'
 
@@ -31,9 +31,9 @@ export class Passes {
     clearInterval(this.timer)
     return Promise.allSettled([this.pumping, this.pumpAgain])
   }
-  receive(trigger: Trigger): ReceiveResult {
+  receive(trigger: Trigger, revision?: RequestRevision): ReceiveResult {
     if (this.host.closing()) throw new Error('Orchestrator is stopping')
-    const result = this.host.engine.receive(trigger)
+    const result = this.host.engine.receive(trigger, revision)
     if (result === 'stored') this.request()
     return result
   }

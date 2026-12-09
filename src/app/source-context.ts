@@ -1,5 +1,5 @@
 /** Scoped runtime context exposed to each Source kind, isolating Sources from direct Store or Engine access. */
-import type { EngineForSources, ReceiveResult, Trigger } from '../core/index.ts'
+import type { EngineForSources, ReceiveResult, RequestRevision, Trigger } from '../core/index.ts'
 import type { Deployment } from '../deployment.ts'
 import type { Commands } from '../infra/commands.ts'
 import type { SetupProblem } from '../setup.ts'
@@ -23,7 +23,7 @@ export interface SourceContextDeps {
   /** Why setup found no Feishu bot even though the Feishu Source names a CLI. */
   readonly feishuProblem?: SetupProblem | undefined
   /** Hands a Trigger to the Engine and schedules the pass that assesses it. */
-  receive(trigger: Trigger): ReceiveResult | Promise<ReceiveResult>
+  receive(trigger: Trigger, revision?: RequestRevision): ReceiveResult | Promise<ReceiveResult>
 }
 
 /**
@@ -43,7 +43,7 @@ export function sourceContextOf(deps: SourceContextDeps, kind: { kind: string; h
       const instance = deps.sources.instance<C>(id)
       return instance?.enabled ? instance.config : undefined
     },
-    receive: trigger => deps.receive(trigger),
+    receive: (trigger, revision) => deps.receive(trigger, revision),
     atomic: work => store.atomic(work),
     state: {
       get: name => store.get(name),

@@ -1,6 +1,6 @@
 /** Normalizes Feishu live events, chat history items, and topic replies into domain Triggers. */
 import { z } from 'zod'
-import { key, type ChannelRef, type Trigger } from '../core/index.ts'
+import { key, type ChannelRef, type RequestRevision, type Trigger } from '../core/index.ts'
 import type { FeishuMessage, FeishuRef } from './feishu-read.ts'
 
 export const SOURCE = 'feishu'
@@ -42,6 +42,15 @@ export function feishuTrigger(input: unknown, botId: string, botAppId: string): 
     meta: { chatId: event.chat_id, messageId: event.message_id, direct, mentioned, ...(event.root_id ? { rootId: event.root_id } : {}),
       ...(event.parent_id ? { parentId: event.parent_id } : {}), ...(event.thread_id ? { threadId: event.thread_id } : {}) } }
 }
+/** Only unambiguous control syntax is intercepted. Ordinary messages still go through normal intake. */
+export function feishuRevision(trigger: Trigger): RequestRevision | undefined {
+  if (!trigger.human) return undefined
+  const text = trigger.text.trim()
+  if (/^\/?(?:取消|cancel)$/iu.test(text)) return {}
+  const correct = /^\/?(?:更正|correct)\s*[:：]([\s\S]*)$/iu.exec(text)
+  if (correct) return { replacement: correct[1]!.trim() }
+}
+
 export const feishuParent = (trigger: Trigger): string | undefined =>
   trigger.source === SOURCE && typeof trigger.meta.parentId === 'string' ? feishuTriggerId(trigger.meta.parentId) : undefined
 export function feishuRef(trigger: Trigger): FeishuRef | undefined {

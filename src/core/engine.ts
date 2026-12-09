@@ -1,7 +1,7 @@
 /** The domain Engine: the single entry point of the core, and the role interfaces its callers receive. */
 import { UserError } from './errors.ts'
 import { isoTime, liveTicket } from './model.ts'
-import type { ChannelRef, Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.ts'
+import type { ChannelRef, Decision, PolicyEffect, RequestRevision, ThreadRef, Ticket, Trigger } from './model.ts'
 import type { Candidate, Repositories } from './ports.ts'
 import type { EngineOptions } from './part.ts'
 import { Assignments, type WorkerReport } from './assignments.ts'
@@ -43,9 +43,19 @@ export class Engine {
    * A Source's request to take in a Trigger: store it once, fan it out to the tickets that subscribe to its Threads (to an
    * ended one only a person's message, which resumes it at once unless processing is paused, and to none a person stopped),
    * and queue it for Eval on its primary Thread unless a ticket's worker decides it (see `followupOwners`).
-   * Triggers that arrive while an Eval of that Thread runs wait together for the next one.
+   * Triggers that arrive while an Eval of that Thread runs wait together for the next one. A revision is consumed here,
+   * atomically with invalidating the referenced request; only a successful replacement enters the normal queue.
    */
-  receive(trigger: Trigger): ReceiveResult { return this.repo.atomic(() => this.intake.receive(trigger)) }
+  receive(trigger: Trigger, revision?: RequestRevision): ReceiveResult {
+    return this.repo.atomic(() => {
+      if (!revision || !trigger.human || !this.options.scope.scope(trigger).listened) return this.intake.receive(trigger)
+      if (this.repo.triggers.get(trigger.id)) return 'duplicate'
+      const result = this.evals.revise(trigger, revision)
+      const stored = this.intake.receive(result.replacement ?? trigger, !!result.replacement)
+      if (result.reply !== 'stopped') this.replies.reportRevision(trigger, result.reply, result.ticket)
+      return stored
+    })
+  }
   /**
    * A Source's request to make an open ticket follow one of its Threads, such as a pull request's, `own` when the ticket
    * opened it: the ticket subscribes to it, and a ready report ends it only once `followsDone` holds (see `Tickets.followsDone`).
@@ -106,8 +116,9 @@ export class Engine {
    * once unless processing is paused.
    * @throws UserError for a ticket a person stopped, which withdrew its Mandate, or one whose Mandate the Policy no longer holds.
    */
-  attach(ticketId: string, triggerId: string, note?: string): Ticket {
+  attach(ticketId: string, triggerId: string, note?: string, evalId?: string): Ticket {
     return this.repo.atomic(() => {
+      this.evals.checkRevision(triggerId, evalId)
       // A message this ticket's worker handed back is not its work: attached here, no worker would decide it, and it could not be handed back again.
       const disposition = this.repo.triggers.disposition(triggerId)
       if (disposition?.deleted) throw new UserError('deletedTrigger')
