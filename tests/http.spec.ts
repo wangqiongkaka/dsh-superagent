@@ -136,3 +136,12 @@ it('returns 404 for removed shared memory endpoints', async () => {
     ['GET', '/orchestrator/hindsight/', undefined], ['POST', '/orchestrator/hindsight/api/auth/login', {}]] as const)
     expect((await call(method, path, body)).status).toBe(404)
 })
+
+it('includes the Zod issue message when a root-level validation error has an empty path', async () => {
+  const call = serve({ sessions: { models: async () => { z.object({ sessionId: z.string() }).strict().parse({ sessionId: 's', harness: 'antigravity' }) } } })
+  const response = await call('GET', 'harness-models/antigravity')
+  expect(response.status).toBe(400)
+  expect(response.body.error).toContain('Invalid settings: ')
+  expect(String(response.body.error).trim()).not.toBe('Invalid settings:')
+  expect(response.body.error).toContain('harness')
+})

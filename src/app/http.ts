@@ -82,7 +82,8 @@ export function sameOrigin(req: Pick<IncomingMessage, 'headers'>, port: number):
 function failure(error: unknown): [number, Record<string, unknown>] {
   if (error instanceof z.ZodError) {
     const issues = error.issues.map(issue => ({ path: issue.path.join('.'), message: issue.message }))
-    return [400, { error: `Invalid settings: ${issues.map(issue => issue.path).join(', ')}`, issues }]
+    const detail = issues.map(issue => issue.path || issue.message).filter(Boolean).join(', ')
+    return [400, { error: detail ? `Invalid settings: ${detail}` : 'Invalid settings', issues }]
   }
   if (error instanceof SetupError) return [400, { error: error.message, setup: error.problem }]
   if (error instanceof RouteError) return [error.status, { error: error.message }]

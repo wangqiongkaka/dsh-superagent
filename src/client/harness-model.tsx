@@ -34,7 +34,7 @@ export function HarnessModelField({ harness, value, onChange }: {
   const defaultLabel = (label?: string | null) => label ? t('harnessDefaultValue', { value: label }) : t('harnessDefault')
   return <div className="dt-model">
     <Hint>{t('externalHarnessHint')}</Hint>
-    {error && <p className="dt-error" role="alert">{t('modelCatalogError', { error })}</p>}
+    {error && <p className="dt-error" role="alert">{t('harnessModelCatalogError', { error })}</p>}
     <div className="dt-grid3">
       <Field label={t('modelName')}>
         <select className="dt-select" aria-label={t('modelName')} disabled={!catalog || !!error} value={value.model ?? ''}

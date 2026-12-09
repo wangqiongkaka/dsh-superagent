@@ -98,7 +98,7 @@ export function ExecutionSettings() {
         <div className="dt-form dt-block">
           <h2 className="dt-block-title">{t('term.executor')}<InfoTip text={t('executorIntro')} /></h2>
           <Field label={t('executorHarness')} hint={t('executorHarnessHint')}>
-            <SegmentedControl label={t('executorHarness')} value={value.harness} onChange={harness => edit({ harness })}
+            <SegmentedControl wrap label={t('executorHarness')} value={value.harness} onChange={harness => edit({ harness })}
               options={[...(harnesses ?? []).map(({ id, label }) => ({ value: id, label })),
                 // A saved Harness the Provider no longer offers stays visible, so the panel never swaps it silently.
                 ...harnesses?.some(option => option.id === value.harness) ? [] : [{ value: value.harness,

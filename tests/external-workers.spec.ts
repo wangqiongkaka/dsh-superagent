@@ -200,3 +200,23 @@ it('rejects ended worker turns before a late provider while leaving live turns a
   await expect(turn()).rejects.toThrow('该工单已结束，原会话仅供查看')
   expect(provider).toHaveBeenCalledTimes(1)
 })
+
+it('reads external Harness models via dispatchModels when offered and falls back to models on older Providers', async () => {
+  h = await startRuntime()
+  const catalog = { models: [{ id: 'neon', label: 'Neon', thinkingOptionIds: ['high'] }], defaultModel: { id: 'neon', label: 'Neon' },
+    thinkingOptions: [{ id: 'high', label: 'High' }], defaultThinkingOptionId: 'high', configOptions: [], error: null }
+  const dispatchModels = vi.fn(async () => catalog)
+  const models = vi.fn(async () => { throw new Error('strict sessionId only') })
+  h.ctx.reflect.provide('harness' as never, { managedSessionOptionsVersion: 1, dispatchModels, models,
+    validateManagedSessionSelection: vi.fn(async () => {}), manageSession: vi.fn(async () => {}), releaseManagedSession: vi.fn(async () => {}) })
+  expect(await h.runtime.sessions.models('antigravity')).toEqual(catalog)
+  expect(dispatchModels).toHaveBeenCalledExactlyOnceWith({ harness: 'antigravity' })
+  expect(models).not.toHaveBeenCalled()
+  await h.stop()
+  h = await startRuntime()
+  const legacyModels = vi.fn(async () => catalog)
+  h.ctx.reflect.provide('harness' as never, { managedSessionOptionsVersion: 1, models: legacyModels,
+    validateManagedSessionSelection: vi.fn(async () => {}), manageSession: vi.fn(async () => {}), releaseManagedSession: vi.fn(async () => {}) })
+  expect(await h.runtime.sessions.models('codex')).toEqual(catalog)
+  expect(legacyModels).toHaveBeenCalledExactlyOnceWith({ sessionId: h.runtime.masterId, harness: 'codex' })
+})

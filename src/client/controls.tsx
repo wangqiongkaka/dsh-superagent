@@ -110,12 +110,12 @@ export function SegmentedTabs<V extends string>({ items, value, onChange, label,
       tabIndex={item.value === value ? 0 : -1} className="dt-tab" onClick={() => onChange(item.value)}>{item.label}</button>)}
   </div>
 }
-export function SegmentedControl<V extends string>({ options, value, onChange, label, disabled, className }: {
+export function SegmentedControl<V extends string>({ options, value, onChange, label, disabled, className, wrap }: {
   options: readonly { value: V; label: string; title?: string }[]; value: V; onChange: (next: V) => void; label: string; disabled?: boolean
-  className?: string
+  className?: string; wrap?: boolean
 }) {
-  return <div role="tablist" aria-label={label} className={cx('dt-segmented', className)}
-    style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
+  return <div role="tablist" aria-label={label} className={cx('dt-segmented', wrap && 'dt-segmented-wrap', className)}
+    style={wrap ? undefined : { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}
     onKeyDown={event => { if (!disabled) walk(event, options.map(option => option.value), value, onChange) }}>
     {options.map(option => <button key={option.value} type="button" role="tab" aria-selected={option.value === value}
       tabIndex={option.value === value ? 0 : -1}

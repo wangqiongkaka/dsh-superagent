@@ -439,6 +439,7 @@ const TEXT = {
   modelInherit: ['继承 DSH 默认值', 'Inherit the DSH default'],
   modelEffortDefault: ['模型默认', 'Model default'],
   modelCatalogError: ['无法加载模型建议，仍可填写已知的服务商和模型：{error}', 'Model suggestions are unavailable; known Provider and Model names still work: {error}'],
+  harnessModelCatalogError: ['无法加载该 Harness 的模型列表，已保留当前配置，请稍后重试：{error}', 'Unable to load models for this Harness; saved settings are retained. Try again later: {error}'],
   modelProviderCatalogError: ['无法加载服务商列表，请稍后重新打开此页；当前配置已保留，也可选择继承 DSH 默认值：{error}', 'Providers are unavailable. Reopen this page later; saved settings are retained, or inherit the DSH default: {error}'],
   historyIntro: ['每次保存记一条；改变策略版本的保存（接单规则、各来源上的策略、接单模式）通知进行中的工单。', 'Each save is one entry; saves that change the Policy version (rules, the Policy on each Source, accept mode) notify open Tickets.'],
   historyItem: ['第 {revision} 次保存 · {source}', 'Save {revision} · {source}'],

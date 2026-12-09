@@ -51,12 +51,33 @@ it('offers the Harnesses the Provider lists, and keeps a saved one it no longer 
   server.settings.executor.harness = 'codex'
   at({ page: 'settings', query: { group: 'execution' } })
   await mount()
+  const list = document.querySelector<HTMLElement>(`[role=tablist][aria-label="${zh.executorHarness}"]`)!
+  expect(list.classList.contains('dt-segmented-wrap')).toBe(true)
+  expect(list.style.gridTemplateColumns).toBe('')
   const tabs = () => all(`[role=tablist][aria-label="${zh.executorHarness}"] [role=tab]`).map(item => item.textContent)
   expect(tabs()).toEqual(['DSH 原生', 'Gemini', 'codex（不可用）'])
   await click('Gemini')
   await click(zh.save)
   expect(server.settings.executor.harness).toBe('gemini')
   expect(tabs()).toEqual(['DSH 原生', 'Gemini'])
+})
+it('shows a clear Harness catalog error without promising manual provider input when loading fails', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = ((url: string, init?: RequestInit) => url.includes('/harness-models/antigravity')
+    ? Promise.resolve(new Response(JSON.stringify({ error: 'Provider offline' }), { status: 500, headers: { 'content-type': 'application/json' } }))
+    : original(url, init)) as typeof fetch
+  try {
+    server.harnesses = [{ id: 'dsh', label: 'DSH' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude' },
+      { id: 'antigravity', label: 'Antigravity' }, { id: 'reclaude', label: 'Reclaude' }]
+    at({ page: 'settings', query: { group: 'execution' } })
+    await mount()
+    await click('Antigravity')
+    const alert = document.querySelector('.dt-model [role="alert"]')?.textContent ?? ''
+    expect(alert).toContain('无法加载该 Harness 的模型列表')
+    expect(alert).toContain('Provider offline')
+    expect(alert).not.toContain('仍可填写已知的服务商和模型')
+    expect(field<HTMLSelectElement>(zh.modelName).disabled).toBe(true)
+  } finally { globalThis.fetch = original }
 })
 it('lists Tickets under Execution by who they wait on, with the Executor state and its pause as an action', async () => {
   server.tickets.open = [ticketSummary(), ticketSummary({ id: 't2', title: '执行中的工单', threads: [{ key: 'github:7',

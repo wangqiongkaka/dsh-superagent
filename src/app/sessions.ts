@@ -104,7 +104,11 @@ export class Sessions {
   harnesses() { return harnessOptions(this.host.context) }
   async models(harness: ExternalHarness) {
     const bridge = configurableHarness(this.host.context)
-    return HarnessCatalogSchema.parse(await bridge.models!({ sessionId: this.host.masterId, harness }))
+    // Prefer `dispatchModels` (current Provider contract); fall back to `models` with `harness` for older Providers.
+    const catalog = bridge.dispatchModels
+      ? await bridge.dispatchModels({ harness })
+      : await bridge.models!({ sessionId: this.host.masterId, harness })
+    return HarnessCatalogSchema.parse(catalog)
   }
   async validateSelection(harness: ExternalHarness, selection: HarnessSelection): Promise<void> {
     await configurableHarness(this.host.context).validateManagedSessionSelection!(this.host.masterId, harness, selection)

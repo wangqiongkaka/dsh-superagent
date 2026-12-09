@@ -24,6 +24,7 @@ const LEGACY_HARNESSES: HarnessOption[] = [{ id: 'dsh', label: 'DSH' }, { id: 'c
 interface HarnessBridge {
   readonly managedSessionOptionsVersion?: number
   managedHarnesses?(request: Record<string, never>): Promise<unknown>
+  dispatchModels?(request: { harness: ExternalHarness }): Promise<unknown>
   models?(request: { sessionId: string; harness: ExternalHarness }): Promise<unknown>
   validateManagedSessionSelection?(sessionId: string, harness: ExternalHarness, selection: HarnessSelection): Promise<void>
   linkProjects?(request: { sessionId: string; workspaceIds: string[]; paths: string[] }): Promise<unknown>
@@ -40,7 +41,7 @@ export async function harnessOptions(ctx: Context): Promise<HarnessOption[]> {
 }
 export function configurableHarness(ctx: Context) {
   const bridge = harnessOf(ctx)
-  if (!bridge || (bridge.managedSessionOptionsVersion ?? 0) < 1 || !bridge.models || !bridge.validateManagedSessionSelection) {
+  if (!bridge || (bridge.managedSessionOptionsVersion ?? 0) < 1 || (!bridge.dispatchModels && !bridge.models) || !bridge.validateManagedSessionSelection) {
     throw new Error('请安装或升级同一 Profile 中的 Harness Provider，以支持执行器模型、推理强度和快速模式配置。')
   }
   return bridge
