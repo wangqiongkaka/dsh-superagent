@@ -145,3 +145,22 @@ it('includes the Zod issue message when a root-level validation error has an emp
   expect(String(response.body.error).trim()).not.toBe('Invalid settings:')
   expect(response.body.error).toContain('harness')
 })
+
+it('validates optional Harness selection on ticket retry and accepts empty bodies', async () => {
+  const retried: unknown[] = []
+  const failedTicket = {
+    id: 't1', execution: { harness: 'codex' }, inputs: [],
+    assignments: [{ id: 'a1', state: 'running', createdAt: '2026-09-22T00:00:00Z',
+      report: { state: 'failed', summary: 'boom', at: '2026-09-22T00:01:00Z' } }],
+  }
+  const call = serve({
+    store: { tickets: { get: (id: string) => id === 't1' ? failedTicket : undefined } },
+    sessions: { harnesses: async () => [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }] },
+    engine: { retryTicket: (id: string, harness?: string) => { retried.push([id, harness]); return failedTicket } },
+  })
+  expect(await call('POST', 'tickets/t1/retry')).toEqual({ status: 200, body: { retried: true } })
+  expect(await call('POST', 'tickets/t1/retry', { harness: 'claude-code' })).toEqual({ status: 200, body: { retried: true } })
+  expect(await call('POST', 'tickets/t1/retry', { harness: 'gemini' })).toMatchObject({ status: 400, body: { code: 'harnessUnavailable', values: { harness: 'gemini' } } })
+  expect(await call('POST', 'tickets/t1/retry', { harness: 'INVALID!' })).toMatchObject({ status: 400 })
+  expect(retried).toEqual([['t1', undefined], ['t1', 'claude-code']])
+})

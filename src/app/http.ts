@@ -8,10 +8,10 @@ import { sourceSkills } from './context.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import { PromptConflict, SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInParts, defaultPrompts, savePrompts, type Prompts }
   from './prompts.ts'
-import { policyVersion, ExternalHarnessSchema } from '../policy.ts'
+import { policyVersion, ExternalHarnessSchema, HarnessIdSchema } from '../policy.ts'
 import { SettingsConflict, type Settings } from './settings.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
-import { UserError, type EngineForPeople, type Ticket } from '../core/index.ts'
+import { canRetry, UserError, type EngineForPeople, type Ticket } from '../core/index.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import type { DshExecutor } from '../executor/dsh.ts'
 import type { Health } from '../sources/host.ts'
@@ -34,7 +34,7 @@ export interface HttpHost {
   readonly sourceLinks: Pick<TextCache, 'entries'>
   readonly sources: SourceRegistry
   readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
-  readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'models' | 'harnesses'>
+  readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'models' | 'harnesses'> & Partial<Pick<Sessions, 'cachedHarnesses'>>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
   readonly executor: Pick<DshExecutor, 'activeCount' | 'cleanupWorktrees'> & Partial<Pick<DshExecutor, 'harnessLoads'>>
@@ -60,14 +60,16 @@ export interface HttpHost {
  * Route handlers throw it when request bodies are malformed or target records are missing, and registerHttp serializes its status and message in the HTTP response.
  */
 class RouteError extends Error { constructor(readonly status: 400 | 404, message: string) { super(message) } }
-async function readBody(req: IncomingMessage, maxBytes = 128 * 1024): Promise<unknown> {
+async function readBody(req: IncomingMessage, maxBytes = 128 * 1024, allowEmpty = false): Promise<unknown> {
   let size = 0; const chunks: Buffer[] = []
   for await (const chunk of req) {
     const bytes = Buffer.from(chunk); size += bytes.length
     if (size > maxBytes) throw new RouteError(400, `Request exceeds ${maxBytes} bytes`)
     chunks.push(bytes)
   }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  if (allowEmpty && !raw.trim()) return {}
+  try { return JSON.parse(raw) as unknown }
   catch { throw new RouteError(400, 'The request body is not JSON') }
 }
 function json(res: ServerResponse, status: number, value: unknown): void {
@@ -108,6 +110,7 @@ export function stateView(runtime: HttpHost) {
   const settings = runtime.store.settings()
   return { setup: setupView(runtime), load: { ...executorLoad(runtime.store, runtime.executor.activeCount()),
     maxWorkers: settings.executor.maxWorkers, byHarness: runtime.executor.harnessLoads?.() ?? {} },
+    harnesses: runtime.sessions.cachedHarnesses?.() ?? [],
     masterId: runtime.masterId, paused: settings.paused, health: runtime.health }
 }
 const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources: runtime.sources, links: runtime.links() })
@@ -134,7 +137,7 @@ function promptsView(runtime: HttpHost, revision: number | undefined, offset: nu
 export type PromptsView = ReturnType<typeof promptsView>
 
 interface Input<K extends keyof Api> {
-  params: RouteParams<K>; query: Record<string, string>; body: (maxBytes?: number) => Promise<unknown>
+  params: RouteParams<K>; query: Record<string, string>; body: (maxBytes?: number, allowEmpty?: boolean) => Promise<unknown>
 }
 type Routes = { [K in keyof Api]: (input: Input<K>) => ApiResponse<K> | Promise<ApiResponse<K>> }
 const offset = z.coerce.number().int().nonnegative().catch(0)
@@ -149,6 +152,7 @@ const PromptsQuery = z.object({ revision: count.optional(), offset: count.defaul
 const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-9-]*$/)])
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor']), SourceBlock])
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
+const RetryRequest = z.object({ harness: HarnessIdSchema.optional() }).strict()
 
 function routes(runtime: HttpHost): Routes {
   const { store } = runtime
@@ -198,7 +202,18 @@ function routes(runtime: HttpHost): Routes {
       return ticketList(views(runtime), state, offset, limit)
     },
     'GET tickets/:id': ({ params }) => ticketPage(runtime, params.id),
-    'POST tickets/:id/retry': ({ params }) => { const id = ticket(params.id); runtime.engine.retryTicket(id); return { retried: true } },
+    'POST tickets/:id/retry': async ({ params, body }) => {
+      const id = ticket(params.id)
+      const { harness } = RetryRequest.parse(await body(undefined, true))
+      const current = store.tickets.get(id)!
+      if (!canRetry(current)) throw new UserError('notRetryable')
+      if (harness && harness !== (current.execution?.harness ?? 'dsh')) {
+        const offered = new Set((await runtime.sessions.harnesses()).map(option => option.id))
+        if (!offered.has(harness)) throw new UserError('harnessUnavailable', { harness })
+      }
+      runtime.engine.retryTicket(id, harness)
+      return { retried: true }
+    },
     'POST tickets/:id/cleanup-worktrees': async ({ params, body }) => {
       const id = ticket(params.id)
       const request = z.object({ ignored: z.object({ repository: z.string().min(1), token: z.string().regex(/^[a-f0-9]{64}$/) }).strict().optional() }).strict().parse(await body())
@@ -255,7 +270,7 @@ export function registerHttp(ctx: Context, runtime: HttpHost): () => void {
         const route = match(table, req.method ?? 'GET', url.pathname.slice('/orchestrator/api/'.length).split('/'))
         if (!route) throw new RouteError(404, 'Unknown operation')
         const query = Object.fromEntries(url.searchParams)
-        const value = await route.run({ params: route.params as never, query, body: maxBytes => readBody(req, maxBytes) })
+        const value = await route.run({ params: route.params as never, query, body: (maxBytes, allowEmpty) => readBody(req, maxBytes, allowEmpty) })
         json(res, 200, value)
       } catch (error) { json(res, ...failure(error)) }
     } })]

@@ -7,9 +7,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, latestAssignment, type Ticket } from '../core/index.ts'
-import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
+import { mandateInstructions, ticketOfSession, workerSessionId } from '../executor/dsh.ts'
 import { ExternalTools } from './external-tools.ts'
-import { configurableHarness, HarnessCatalogSchema, harnessOf, harnessOptions } from './harness.ts'
+import { configurableHarness, HarnessCatalogSchema, harnessOf, harnessOptions, type HarnessOption } from './harness.ts'
 import type { ExternalHarness, HarnessSelection, RoleModel } from '../policy.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { scopeWorkerSubprocess } from '../infra/environment.ts'
@@ -100,14 +100,19 @@ function noWait({ name, arguments: input }: { name: string; arguments: unknown }
  * Feeds session events into `RetryHealth` to report model budget waits on the `models` `HealthEntry`, and durably records which prompt revisions each session has worked under in `Store` (`KV.sessions.prompts`) to authorize prompt version reads.
  */
 export class Sessions {
+  /** Latest Harness options reported by the Harness Provider; cleared if the Provider service disposes. */
+  private offeredOptions?: readonly HarnessOption[]
   /** Latest Harness IDs reported by the Harness Provider; cleared if the Provider service disposes. */
   private offeredHarnesses?: ReadonlySet<string>
   /** The Harnesses workers may run on, as the Harness Provider in this Profile offers them. */
   async harnesses() {
     const options = await harnessOptions(this.host.context)
+    this.offeredOptions = options
     this.offeredHarnesses = new Set(options.map(option => option.id))
     return options
   }
+  /** Cached Harness options most recently reported by the Harness Provider, or empty before the first read. */
+  cachedHarnesses(): readonly HarnessOption[] { return this.offeredOptions ?? [] }
   /** Cached set of Harness IDs most recently reported by the Harness Provider, or undefined before the first read. */
   availableHarnesses(): ReadonlySet<string> | undefined { return this.offeredHarnesses }
   async models(harness: ExternalHarness) {
@@ -149,6 +154,7 @@ export class Sessions {
       // Let a worker's own ready/dropped turn finish its post-report step cleanly; tools stay blocked by workOnly.
       if (ticket?.ended?.by === 'executor' && payload.step > 1 && payload.messages.length === 0) return next()
       if (ticket?.ended) throw new Error('该工单已结束，原会话仅供查看。请回到来源话题发送后续请求，由工单流程确认是否继续执行。')
+      if (ticket && payload.agent.id !== workerSessionId(ticket)) throw new Error('该工单已切换到新的执行会话，原会话仅供查看。')
       if (ticket && !this.worktreesReady(ticket))
         throw new Error('该 worktree 尚未完成准备或正由同话题其他工单使用，请等待工作区调度后继续。')
       return next()
@@ -158,7 +164,7 @@ export class Sessions {
     this.ctx.inject(['harness' as never], async child => {
       // Reinstall ahead of the provider's interceptor when the provider is reloaded.
       guardEnded(child)
-      child.effect(() => () => { this.offeredHarnesses = undefined })
+      child.effect(() => () => { this.offeredOptions = undefined; this.offeredHarnesses = undefined })
       const bridge = harnessOf(child)
       if (this.host.closing() || typeof bridge?.manageSession !== 'function') return
       void this.harnesses().catch(() => {})
@@ -375,7 +381,7 @@ export class Sessions {
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
     } else {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
-      binding.disposers.push(...this.workOnly(agent, ticket!.id))
+      binding.disposers.push(...this.workOnly(agent, ticket!.id, agent.id))
     }
   }
   /**
@@ -397,13 +403,14 @@ export class Sessions {
    * (see the executor). Read inherited tools through the parent scope, which includes the preset's tools. The global view
    * misses preset tools; the agent's own view also includes local tools such as subagent, which restrict refuses to name.
    */
-  private workOnly(agent: Agent, ticketId: string): (() => void)[] {
+  private workOnly(agent: Agent, ticketId: string, ownerSessionId: string): (() => void)[] {
     const store = this.host.store
     const parent = scopeParentOf(agent)
     const allow = WORK_TOOLS.filter(name => agent.ctx.tools.get(name, parent))
     return [agent.ctx.tools.restrict({ allow }), agent.ctx.tools.guard(() => {
       const current = store.tickets.get(ticketId)
       if (!current || !liveTicket(current)) return 'Ticket ended; new work needs a new authorized ticket'
+      if (ownerSessionId !== workerSessionId(current)) return 'Ticket moved to a newer worker session'
       if (!this.worktreesReady(current)) return 'Worktree is not ready for this ticket; wait for workspace scheduling'
       return undefined
     })]
@@ -429,7 +436,7 @@ export class Sessions {
     }
     const ticketId = parent === undefined ? undefined : ticketOfSession(parent)
     if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId), subagent: true })
+    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId, parent!), subagent: true })
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion): void {

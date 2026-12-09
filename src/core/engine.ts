@@ -193,10 +193,10 @@ export class Engine {
   stopTicket(ticketId: string, reason?: string): Ticket { return this.repo.atomic(() => this.tickets.stop(ticketId, reason)) }
   /**
    * A person retries a ticket whose worker reported failed or blocked (or whose input delivery failed): the stalled
-   * Assignment ends and a new one starts under the same Mandate.
+   * Assignment ends and a new one starts under the same Mandate, optionally switching to `harness` on a fresh worker Session.
    * @throws UserError when the ticket is unknown, has ended, or is not retryable.
    */
-  retryTicket(ticketId: string): Ticket { return this.repo.atomic(() => this.tickets.retry(ticketId)) }
+  retryTicket(ticketId: string, harness?: string): Ticket { return this.repo.atomic(() => this.tickets.retry(ticketId, harness)) }
 
   // The Executor
 

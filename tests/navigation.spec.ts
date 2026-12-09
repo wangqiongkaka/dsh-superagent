@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { openKnownSession } from '../src/navigation.ts'
+import { openKnownSession, ticketOfSession } from '../src/navigation.ts'
 import { initialLocation, parseRoute, remember, setupPage } from '../src/client/route.ts'
 const id = 'orchestrator-test' as SessionId
 function fixture(ready = false) {
@@ -63,4 +63,11 @@ it('reads each page a tab remembered with the parameters it takes, and leaves ou
 it('opens the settings that fix each setup problem: the Deployment group, or the card of the Source it names', () => {
   expect(setupPage('deployment')).toEqual({ page: 'settings', query: { group: 'deployment' } })
   for (const place of ['github', 'feishu'] as const) expect(setupPage(place)).toEqual({ page: 'settings', query: { group: 'source', source: place } })
+})
+it('parses ticket IDs from both default and rotated worker Session IDs', () => {
+  expect(ticketOfSession('worker-t1')).toBe('t1')
+  expect(ticketOfSession('worker-abc123--2')).toBe('abc123')
+  expect(ticketOfSession('worker-')).toBeUndefined()
+  expect(ticketOfSession('worker---2')).toBeUndefined()
+  expect(ticketOfSession('orchestrator-test')).toBeUndefined()
 })

@@ -294,3 +294,78 @@ it('saves multiple Harnesses, enforces panel-only changes, and dispatches new ti
     randomSpy.mockRestore()
   }
 })
+
+it('switches Harness on retry in a fresh Session on the same workspace, preserves Assignment history, and locks the old Session', async () => {
+  h = await startRuntime()
+  const offered = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }]
+  const bridge = {
+    managedSessionOptionsVersion: 1,
+    managedHarnesses: vi.fn(async () => offered),
+    dispatchModels: vi.fn(),
+    validateManagedSessionSelection: vi.fn(async () => {}),
+    manageSession: vi.fn(async () => {}),
+    releaseManagedSession: vi.fn(async () => {}),
+    linkProjects: vi.fn(async () => {}),
+  }
+  h.ctx.reflect.provide('harness' as never, bridge)
+  const settings = h.runtime.store.settings()
+  await h.runtime.settings.save('executor', {
+    ...settings.executor,
+    harness: 'codex',
+    harnessModels: { codex: { model: 'codex-a' }, 'claude-code': { model: 'claude-b' } },
+  }, h.runtime.store.blockRevision('executor'), 'panel')
+  const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '修复回归'))
+  expect(ticket.execution?.harness).toBe('codex')
+  // Mark projectsLinked on the first session to verify switching Harness clears it for the new Session.
+  h.runtime.store.tickets.save({ ...ticket, execution: { ...ticket.execution!, projectsLinked: true } })
+  h.runtime.engine.report(ticket.id, { state: 'failed', summary: 'Error: stream destroyed' })
+
+  // Switch from codex to claude-code on retry.
+  h.runtime.engine.retryTicket(ticket.id, 'claude-code')
+  await h.runtime.idle()
+  const switched = h.runtime.store.tickets.get(ticket.id)!
+  const secondSession = `worker-${ticket.id}--2`
+  expect(switched.execution?.harness).toBe('claude-code')
+  expect(switched.execution?.sessionId).toBe(secondSession)
+  expect(switched.execution?.projectsLinked).toBeUndefined()
+  expect(switched.assignments.map(item => ({ harness: item.harness, sessionId: item.sessionId, state: item.state }))).toEqual([
+    { harness: 'codex', sessionId: undefined, state: 'ended' },
+    { harness: 'claude-code', sessionId: secondSession, state: 'running' },
+  ])
+  expect(bridge.releaseManagedSession).toHaveBeenCalledWith(sessionId, 'dsh-superagent')
+  expect(bridge.manageSession).toHaveBeenCalledWith(secondSession, expect.objectContaining({
+    harness: 'claude-code', selection: { model: 'claude-b' },
+  }))
+  // Re-linking secondary worktrees works on the rotated Session once primaryRepository is configured.
+  const primary = switched.execution!.repositories![0]!
+  h.runtime.store.tickets.save({ ...switched, execution: { ...switched.execution!, primaryRepository: primary.id,
+    repositories: [{ ...primary, worktree: { base: '/projects/frontend', directory: switched.execution!.directory } },
+      { ...primary, id: 'backend', worktree: { base: '/projects/backend', directory: '/projects/backend-worktrees/task' } }] } })
+  await h.runtime.sessions.ensure(secondSession, switched.execution!.directory, switched.title, 'worker')
+  expect(bridge.linkProjects).toHaveBeenCalledWith({ sessionId: secondSession, workspaceIds: [], paths: ['/projects/backend-worktrees/task'] })
+  expect(h.runtime.store.tickets.get(ticket.id)!.execution!.projectsLinked).toBe(true)
+  // Restore original repositories before the next launch so prepareDirectory uses the real workspace.
+  h.runtime.store.tickets.save({ ...h.runtime.store.tickets.get(ticket.id)!, execution: switched.execution })
+  // The fresh Session receives the complete ticket brief + retry note.
+  expect(h.relays(secondSession).at(-1)).toMatchObject({
+    ticket_id: ticket.id, title: ticket.title, note: expect.stringContaining('A person retried this ticket'),
+  })
+  // The superseded old Session refuses new turns while the new Session stays runnable.
+  const oldAgent = h.ctx.agents.get(SessionId(sessionId))!
+  const newAgent = h.ctx.agents.get(SessionId(secondSession))!
+  const preStep = (agent: typeof oldAgent) => Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
+    agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal,
+  }, async () => ({ kind: 'enter', messages: [] })))
+  await expect(preStep(oldAgent)).rejects.toThrow('该工单已切换到新的执行会话，原会话仅供查看')
+  await expect(preStep(newAgent)).resolves.toEqual({ kind: 'enter', messages: [] })
+
+  // Switching from claude-code to native dsh allocates a third Session and clears execution.harness.
+  h.runtime.engine.report(ticket.id, { state: 'failed', summary: 'Error: claude unavailable' })
+  h.runtime.engine.retryTicket(ticket.id, 'dsh')
+  await h.runtime.idle()
+  const onDsh = h.runtime.store.tickets.get(ticket.id)!
+  const thirdSession = `worker-${ticket.id}--3`
+  expect(onDsh.execution?.harness).toBeUndefined()
+  expect(onDsh.execution?.sessionId).toBe(thirdSession)
+  expect(bridge.manageSession).toHaveBeenCalledWith(thirdSession, { owner: 'dsh-superagent', harness: 'dsh' })
+})

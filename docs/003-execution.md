@@ -28,7 +28,7 @@ Executor Sessions run commands without approval as the operator's OS user. Their
 
 ### External Harness workers
 
-Execution settings select one or more Harnesses—`dsh` (the default) and any external Harness the Harness Provider in this Profile offers through `managedHarnesses` (installed Harnesses that accept managed sessions, such as Codex, Claude Code and Antigravity)—for **new Tickets**, so a Harness the Provider adds appears without a Superagent change; a Provider without that API offers DSH, Codex and Claude Code. Saving refuses any newly added Harness the Provider does not offer, while a saved one it no longer offers stays, marked unavailable in the panel. The main Session always stays on DSH. A Ticket stores its chosen Harness at acceptance and keeps it through retries, follow-ups and restarts; older Tickets without a Harness field stay on DSH.
+Execution settings select one or more Harnesses—`dsh` (the default) and any external Harness the Harness Provider in this Profile offers through `managedHarnesses` (installed Harnesses that accept managed sessions, such as Codex, Claude Code and Antigravity)—for **new Tickets**, so a Harness the Provider adds appears without a Superagent change; a Provider without that API offers DSH, Codex and Claude Code. Saving refuses any newly added Harness the Provider does not offer, while a saved one it no longer offers stays, marked unavailable in the panel. The main Session always stays on DSH. A Ticket stores its chosen Harness at acceptance and keeps it through follow-ups, restarts, and default retries; an operator may also pick a different available Harness when retrying a Ticket from the panel, while older Tickets without a Harness field stay on DSH.
 
 When multiple Harnesses are selected, each new Ticket picks one available selected Harness by inverse-busyness weighted random dispatch (`weight = 1 / (1 + score)`). Each Harness's live busyness `score` sums its active worker/launching slots (`× 3`), queued launches or transient backoff retries (`× 2`), active model-budget retries (`× 3`), other open waiting Tickets (`× 0.5`), and Tickets ended within the last 15 minutes (`× 0.5`). If some selected Harnesses are currently unavailable, dispatch narrows to the available subset; if none are available, it stays within the selected list so work never silently switches to an unselected Harness.
 
@@ -158,7 +158,7 @@ Available while an open Ticket is in `person / delivery`, `person / blocked` or 
 
 Once a person's message reached a blocked or failed Ticket, the Executor has the message, so the Ticket shows as working, or as queued when a failed launch starts again, and offers no retry, unless delivering that message failed.
 
-A retry ends the current Assignment and starts a new one in the same Executor Session, directory, branch and pull request.
+A retry ends the current Assignment and starts a new one in the same directory, branch and pull request. Retrying on the same Harness reuses the existing Executor Session; choosing a different available Harness from the panel allocates a fresh Executor Session (`worker-<ticket id>--<n>`) bound to the chosen Harness and its configured model, while the previous Session stays read-only and remains accessible from the Ticket's Assignments history.
 
 The Executor model applies only when a Session is created; an existing Session keeps its model.
 ### Restart

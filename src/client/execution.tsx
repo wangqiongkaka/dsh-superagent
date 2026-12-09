@@ -1,7 +1,6 @@
 /** Execution status view (active Tickets and pause control) and Execution settings group (Executor capacity and workspace environment). */
 import { useRef, useState } from 'react'
 import { TICKET_FILTERS, type TicketFilter } from '../app/api.ts'
-import type { HarnessLoad } from '../executor/harness-load.ts'
 import { LIMITS } from '../limits.ts'
 import { usePoll, type SettingsView, type SourceView, type StateView } from './api.ts'
 import { DisclosureRow, Icon, InfoTip, Input, Pill } from './controls.tsx'
@@ -11,7 +10,7 @@ import { TicketLine } from './rows.tsx'
 import { ConfigHistory, Field, Fields, ModelField, numberOf, useBlockDraft, useSettings } from './settings-kit.tsx'
 import { localized } from './text.ts'
 import { HarnessModelField } from './harness-model.tsx'
-import { ConfirmButton, Hint, LabelValue, LoadMore, LoadState, Section, StatusHead } from './widgets.tsx'
+import { ConfirmButton, harnessLoadBadge, Hint, LabelValue, LoadMore, LoadState, Section, StatusHead } from './widgets.tsx'
 
 export function ExecutionStatus({ filter: current, state, reload }: {
   filter: TicketFilter; state: StateView; reload: () => Promise<void>
@@ -74,13 +73,6 @@ function EnvironmentVariables({ groups, sources,
     </div>
   </DisclosureRow>
 }
-function harnessBadge(load: HarnessLoad | undefined, t: ReturnType<typeof usePanel>['t']): { label: string; tone?: 'warning'; title: string } | undefined {
-  if (!load || (!load.running && !load.queued && !load.throttled)) return undefined
-  const title = t('harnessLoadTitle', { running: load.running, queued: load.queued, throttled: load.throttled, score: load.score })
-  if (load.throttled > 0) return { label: t('harnessBusyThrottled'), tone: 'warning', title }
-  if (load.running > 0) return { label: t('harnessBusyRunning', { count: load.running }), title }
-  return { label: t('harnessBusyQueued', { count: load.queued }), title }
-}
 const selectedHarnesses = (executor: { harness: string; harnesses?: string[] }): string[] =>
   executor.harnesses?.length ? executor.harnesses : [executor.harness]
 export function ExecutionSettings() {
@@ -142,7 +134,7 @@ export function ExecutionSettings() {
               {options.map(option => {
                 const checked = selected.includes(option.id)
                 const last = checked && selected.length === 1
-                const badge = harnessBadge(byHarness[option.id], t)
+                const badge = harnessLoadBadge(byHarness[option.id], t)
                 const title = [badge?.title, last ? t('executorHarnessLastOne') : undefined].filter(Boolean).join(' · ') || undefined
                 return <button key={option.id} type="button" role="checkbox" aria-checked={checked} aria-disabled={last || undefined}
                   className="dt-harness-item" title={title} onClick={() => toggleHarness(option.id)}>

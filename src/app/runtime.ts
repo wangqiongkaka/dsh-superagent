@@ -21,7 +21,7 @@ import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
 import type { SetupProblem } from '../setup.ts'
-import { DshExecutor, sourceTrigger, triggerMessage, workerSessionId } from '../executor/dsh.ts'
+import { DshExecutor, sourceTrigger, ticketSessionIds, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { ticketCard } from './cards.ts'
 import { MasterAssessor } from './assessment.ts'
 import { KV } from '../kv.ts'
@@ -266,7 +266,7 @@ export class Runtime extends Service implements SourceHost {
     // Waiting external workers need their tools restored before a person can continue directly in their Session.
     for (const ticket of this.store.tickets.open()) {
       if (!ticket.execution?.harness || ticket.execution.harness === 'dsh' || ticket.assignments.at(-1)?.state !== 'running') continue
-      try { await this.sessions.ensure(workerSessionId(ticket.id), ticket.execution.directory, ticket.title, 'worker') }
+      try { await this.sessions.ensure(workerSessionId(ticket), ticket.execution.directory, ticket.title, 'worker') }
       catch (error) { this.engine.report(ticket.id, { state: 'failed', summary: `External worker recovery failed: ${String(error)}` }) }
     }
     this.executor.resume()
@@ -291,7 +291,7 @@ export class Runtime extends Service implements SourceHost {
     try {
       await this.rebuilding?.catch(() => {})
       this.assessor.stop()
-      const ids = [this.masterId, ...this.store.tickets.list().map(ticket => workerSessionId(ticket.id))]
+      const ids = [this.masterId, ...this.store.tickets.list().flatMap(ticketSessionIds)]
       const agents = ids.map(id => this.ctx.agents.get(id as SessionId)).filter((agent): agent is Agent => agent !== undefined)
       for (const agent of agents) agent.cancel({ kind: 'user' }, { keepInbox: true })
       await Promise.allSettled([passes, this.effects.drain(), ...agents.map(agent => agent.whenIdle())])

@@ -36,7 +36,7 @@ export interface Api {
   'POST decisions/:id/delete': { response: { deleted: true } }
   'GET tickets': { query?: Paged & { state?: TicketFilter }; response: TicketListView }
   'GET tickets/:id': { response: TicketPageView }
-  'POST tickets/:id/retry': { response: { retried: true } }
+  'POST tickets/:id/retry': { body: { harness?: string }; response: { retried: true } }
   'POST tickets/:id/cleanup-worktrees': { body: { ignored?: { repository: string; token: string } }; response: { repository: string; removed: boolean; reason?: string; ignored?: { paths: string[]; token: string } }[] }
   'POST tickets/:id/stop': { response: { stopped: true } }
   'POST executor/pause': { body: { paused: boolean }; response: { paused: boolean } }

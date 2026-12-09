@@ -1,11 +1,13 @@
-/** Context-aware shared UI widgets: page/section headers, timestamps, Markdown rendering, and confirmation actions. */
-import { Fragment, useState, type ReactNode } from 'react'
+/** Context-aware shared UI widgets: page/section headers, timestamps, Markdown rendering, Harness badges, and confirmation actions. */
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import type { HarnessOption } from '../app/harness.ts'
+import type { HarnessLoad } from '../executor/harness-load.ts'
 import type { SetupProblem } from '../setup.ts'
 import { Button, Icon, InfoTip, Modal, StateDot, type DotState, type IconName } from './controls.tsx'
 import { inlines, linkify, markdownBlocks, type Inline } from './markdown.ts'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import { settingsRoute, type SettingsGroup } from './route.ts'
-import { errorText, fullTime, readableMarkers, setupText, when } from './text.ts'
+import { errorText, fullTime, readableMarkers, setupText, when, type T } from './text.ts'
 
 const external = { target: '_blank', rel: 'noopener noreferrer' } as const
 
@@ -69,6 +71,104 @@ export function ClampText({ text }: { text: string }) {
   return <>
     <div className={long && !open ? 'dt-event-text dt-clamp-8' : 'dt-event-text'}><Inlines parts={linkify(text)} /></div>
     {long && <MoreToggle open={open} onToggle={() => setOpen(!open)} />}
+  </>
+}
+
+const KNOWN_HARNESS_LABELS: Readonly<Record<string, string>> = {
+  dsh: 'DSH',
+  codex: 'Codex',
+  'claude-code': 'Claude Code',
+  antigravity: 'Antigravity',
+  reclaude: 'Reclaude',
+}
+/** Resolves a Harness ID to the Provider's display label, falling back to a readable name for known IDs. */
+export function harnessLabel(id: string | undefined, options?: readonly HarnessOption[]): string {
+  const key = id || 'dsh'
+  return options?.find(option => option.id === key)?.label ?? KNOWN_HARNESS_LABELS[key] ?? key
+}
+/** Compact live busyness pill for one Harness, shared by Execution settings and the retry Harness picker. */
+export function harnessLoadBadge(load: HarnessLoad | undefined, t: T): { label: string; tone?: 'warning'; title: string } | undefined {
+  if (!load || (!load.running && !load.queued && !load.throttled)) return undefined
+  const title = t('harnessLoadTitle', { running: load.running, queued: load.queued, throttled: load.throttled, score: load.score })
+  if (load.throttled > 0) return { label: t('harnessBusyThrottled'), tone: 'warning', title }
+  if (load.running > 0) return { label: t('harnessBusyRunning', { count: load.running }), title }
+  return { label: t('harnessBusyQueued', { count: load.queued }), title }
+}
+/** Compact badge showing which Harness executes a Ticket or Assignment. */
+export function HarnessBadge({ harness }: { harness: string | undefined }) {
+  const { t } = usePanel()
+  const { state } = usePanelData()
+  const id = harness || 'dsh'
+  const label = harnessLabel(id, state?.harnesses)
+  const title = t('ticketHarnessBadgeTitle', { harness: label })
+  return <span className="dt-harness-badge" data-harness={id} title={title} aria-label={title}>
+    <Icon name="cpu" size={11} /><span>{label}</span>
+  </span>
+}
+/** Retry button with a confirmation modal that allows re-selecting the target Harness for dispatch. */
+export function RetryButton({ ticket, onRetried }: {
+  ticket: { id: string; title: string; harness?: string }
+  onRetried: () => Promise<unknown>
+}) {
+  const { t, call } = usePanel()
+  const { state } = usePanelData()
+  const current = ticket.harness || 'dsh'
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState(current)
+  const [fetched, setFetched] = useState<readonly HarnessOption[]>()
+  useEffect(() => {
+    if (!open) return
+    setSelected(current)
+    let active = true
+    void call('GET harnesses').then(list => {
+      if (!active) return
+      setFetched(list)
+      if (!list.some(option => option.id === current) && list.length > 0) {
+        setSelected(prev => prev === current ? list[0]!.id : prev)
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [open, current, call])
+  const offered = fetched ?? (state?.harnesses?.length ? state.harnesses : undefined)
+  const options: { id: string; label: string; available: boolean }[] = [
+    ...(offered ?? []).map(option => ({ ...option, available: true })),
+    ...(!offered || !offered.some(option => option.id === current)
+      ? [{ id: current, label: offered ? t('harnessUnavailableOption', { name: harnessLabel(current) }) : harnessLabel(current), available: !offered }]
+      : []),
+  ]
+  const canConfirm = options.some(option => option.id === selected && option.available)
+  const confirm = useAction(async () => {
+    await call('POST tickets/:id/retry', { id: ticket.id, body: selected !== current ? { harness: selected } : {} })
+    await onRetried()
+  })
+  const byHarness = state?.load.byHarness ?? {}
+  return <>
+    <Button variant="outline" size="sm" icon={<Icon name="refresh" size={14} />} onClick={() => setOpen(true)}>{t('retry')}</Button>
+    <Modal open={open} onClose={() => setOpen(false)} className="dt-retry-modal" title={t('retryTitle')} closeLabel={t('close')}
+      description={t('retryConfirm', { title: ticket.title })}
+      footer={<>
+        <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+        <Button variant="primary" disabled={confirm.busy || !canConfirm}
+          onClick={() => { void confirm.run().then(done => { if (done) setOpen(false) }) }}>{t('confirm')}</Button>
+      </>}>
+      <div className="dt-retry-picker">
+        <span className="dt-field-head">{t('retryHarness')}</span>
+        <div role="radiogroup" aria-label={t('retryHarness')} className="dt-harness-list">
+          {options.map(option => {
+            const checked = selected === option.id
+            const badge = harnessLoadBadge(byHarness[option.id], t)
+            return <button key={option.id} type="button" role="radio" aria-checked={checked} disabled={!option.available}
+              className="dt-harness-item" title={badge?.title} onClick={() => setSelected(option.id)}>
+              <span className="dt-harness-radio" aria-hidden="true" />
+              <span>{option.label}</span>
+              {option.id === current && <span className="dt-harness-current">{t('retryHarnessCurrent')}</span>}
+              {badge && <span className="dt-harness-load" data-tone={badge.tone}>{badge.label}</span>}
+            </button>
+          })}
+        </div>
+        {selected !== current && <Hint>{t('retryHarnessSwitchHint')}</Hint>}
+      </div>
+    </Modal>
   </>
 }
 

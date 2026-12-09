@@ -1,7 +1,7 @@
 /** Ticket list, ticket detail, mandate basis formatting, and executor load views. */
 import { liveTicket, threadKey, ticketStage, type AcceptMode, type AdmissionCell, type MandateBasis, type Ticket,
   type TicketStage } from '../../core/index.ts'
-import { workerSessionId } from '../../executor/dsh.ts'
+import { assignmentSessionId } from '../../executor/dsh.ts'
 import type { Store } from '../store.ts'
 import { channelLink, decisionView, newestFirst, page, snapshot, threadSummary, ticketLine, type Snapshot,
   type ViewHost } from './records.ts'
@@ -77,8 +77,9 @@ export function ticketDetail(host: ViewHost, id: string) {
     canCleanupWorktrees: !!ticket.ended && !!ticket.execution?.prepared && !!ticket.execution.repositories?.some(repo => repo.worktree && !repo.worktree.cleanedAt),
     channels: ticket.channels.map(channel => channelLink(view, channel)),
     decision: decision ? decisionView(view, decision) : undefined,
-    // Every started Assignment ran in the ticket's one worker Session. A running assignment whose worker reported a non-progress state has finished its turn unless a human response resumed the ticket.
-    assignments: ticket.assignments.map(assignment => ({ ...assignment, ...assignment.startedAt ? { ref: workerSessionId(ticket.id) } : {},
+    // Each started Assignment ran in its own worker Session (reused across same-Harness retries, rotated when switching Harness).
+    assignments: ticket.assignments.map(assignment => ({ ...assignment, harness: assignment.harness ?? ticket.execution?.harness ?? 'dsh',
+      ...assignment.startedAt ? { ref: assignmentSessionId(ticket.id, assignment) } : {},
       ...assignment.state === 'running' && assignment.report && assignment.report.state !== 'progress' && stage !== 'working'
         ? { turnEndedAt: assignment.report.at } : {} })),
     inputs: ticket.inputs.slice().reverse().map(input),

@@ -169,9 +169,11 @@ function sourceStatuses(): SourceStatusRow[] {
       dropped: server.dropped.filter(item => item.channel.source === kind.kind && item.dropped.at >= dayAgo()) }
   })
 }
+const DEFAULT_HARNESSES = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }]
 const stateView = (): StateView => ({
   setup: server.setup, load: { running: server.setup.problem ? 0 : 2, queued: 0, maxWorkers: server.settings.executor.maxWorkers,
     byHarness: server.harnessLoads ?? {} },
+  harnesses: server.harnesses ?? DEFAULT_HARNESSES,
   masterId: server.masterId, paused: server.settings.paused,
   // The panel does not read health; the service script does.
   health: {},
@@ -227,7 +229,7 @@ const ticketDetail = (): TicketPageView => ({
   channels: [{ source: 'feishu', url: 'https://applink.feishu.cn/client/chat/open?openChatId=oc_1', label: { zh: '飞书消息',
     en: 'Feishu message' } },
     { source: 'github', url: 'https://github.com/acme/widgets/issues/42', label: { zh: 'GitHub #42', en: 'GitHub #42' } }],
-  assignments: [{ id: 'a1', state: 'running', createdAt: '2026-09-22T00:00:00Z',
+  assignments: [{ id: 'a1', state: 'running', harness: 'dsh', createdAt: '2026-09-22T00:00:00Z',
     startedAt: '2026-09-22T00:01:00Z',
     report: { state: 'progress', summary: 'working', at: '2026-09-22T00:02:00Z' } }],
   inputs: [{ id: 'i1', kind: 'trigger', triggerId: 'e2', at: '2026-09-22T00:03:00Z', delivered: false,
@@ -351,11 +353,20 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET tickets': { query: ['state', 'offset', 'limit'], answer: ({ query }) => page(server.tickets[query.state === 'ended' ? 'ended'
     : 'open']) },
   'GET tickets/:id': { answer: ({ params }) => server.ticketDetails[params.id] ?? refuse(404, 'Ticket not found') },
-  'POST tickets/:id/retry': { answer: ({ params }) => {
+  'POST tickets/:id/retry': { body: true, answer: ({ params, body }) => {
     const ticket = ticketOf(params.id)
     if (!ticket) return refuse(404, 'Ticket not found')
-    return ticket.actions.retry ? { retried: true } : refuse(400, 'Only an open ticket can be retried, and only when its worker last reported failed or blocked and no person has sent a message since, or when delivering an Input to its worker failed',
+    if (!ticket.actions.retry) return refuse(400, 'Only an open ticket can be retried, and only when its worker last reported failed or blocked and no person has sent a message since, or when delivering an Input to its worker failed',
       { code: 'notRetryable', values: {} })
+    const offered = server.harnesses ?? DEFAULT_HARNESSES
+    if (body.harness && body.harness !== ticket.harness && !offered.some(option => option.id === body.harness)) {
+      return refuse(400, `The ${body.harness} Harness cannot run workers here`, { code: 'harnessUnavailable', values: { harness: body.harness } })
+    }
+    if (body.harness) {
+      ticket.harness = body.harness
+      if (server.ticketDetails[params.id]) server.ticketDetails[params.id]!.harness = body.harness
+    }
+    return { retried: true }
   } },
   'POST tickets/:id/cleanup-worktrees': { body: true, answer: () => server.cleanupResult ?? [{ repository: 'example', removed: true }] },
   'POST tickets/:id/stop': { answer: ({ params }) => {
@@ -397,7 +408,7 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET models': { answer: () => server.models ?? ({ default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [],
     groups: [{ id: 'worker-provider', name: 'Worker provider', models: [{ id: 'worker-model', name: 'Worker model',
       reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }] }) },
-  'GET harnesses': { answer: () => server.harnesses ?? [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }] },
+  'GET harnesses': { answer: () => server.harnesses ?? DEFAULT_HARNESSES },
   'GET harness-models/:harness': { answer: ({ params }) => ({
     models: [{ id: `${params.harness}-deep`, label: 'Deep', thinkingOptionIds: ['low', 'high'] },
       { id: `${params.harness}-small`, label: 'Small', thinkingOptionIds: ['low'] }],

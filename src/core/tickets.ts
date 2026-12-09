@@ -163,14 +163,26 @@ export class Tickets extends EnginePart {
   }
   /**
    * Ends the stalled assignment of a retryable open ticket (`failed`, `blocked`, or failed input delivery) and starts a new one.
+   * When `harness` differs from the ticket's current Harness, switches the ticket's Harness and allocates a fresh worker Session
+   * in the same workspace so the Harness Provider can bind the new Harness without colliding with the previous Session.
    * @throws UserError when the ticket is unknown or not retryable.
    */
-  retry(ticketId: string): Ticket {
+  retry(ticketId: string, harness?: string): Ticket {
     const ticket = this.require(ticketId)
     const latest = latestAssignment(ticket)
     if (!canRetry(ticket) || !latest) throw new UserError('notRetryable')
     this.endAssignment(ticket, latest, 'retried')
     this.requeueUntaken(ticket, latest)
+    const currentHarness = ticket.execution?.harness ?? 'dsh'
+    const nextHarness = harness ?? currentHarness
+    if (ticket.execution && nextHarness !== currentHarness) {
+      // Preserve the previous Harness on earlier Assignments that predate per-assignment Harness recording.
+      for (const item of ticket.assignments) item.harness ??= currentHarness
+      if (nextHarness === 'dsh') delete ticket.execution.harness
+      else ticket.execution.harness = nextHarness
+      ticket.execution.sessionId = `worker-${ticket.id}--${ticket.assignments.length + 1}`
+      delete ticket.execution.projectsLinked
+    }
     const assignment = this.newAssignment(ticket)
     ticket.updatedAt = this.now()
     this.repo.tickets.save(ticket)
@@ -381,7 +393,10 @@ export class Tickets extends EnginePart {
   }
   /** Add a pending Assignment; a failed delivery to the one before it no longer concerns the ticket. */
   private newAssignment(ticket: Ticket): Assignment {
-    const assignment: Assignment = { id: key('assignment', ticket.id, String(ticket.assignments.length)), state: 'pending', createdAt: this.now() }
+    const harness = ticket.execution?.harness
+    const sessionId = ticket.execution?.sessionId
+    const assignment: Assignment = { id: key('assignment', ticket.id, String(ticket.assignments.length)), state: 'pending', createdAt: this.now(),
+      ...harness ? { harness } : {}, ...sessionId ? { sessionId } : {} }
     ticket.assignments.push(assignment)
     delete ticket.delivery
     return assignment

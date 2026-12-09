@@ -5,7 +5,7 @@ import { Icon, Tag } from './controls.tsx'
 import { decisionMark, threadMark, ticketMark } from './marks.ts'
 import { usePanel } from './provider.tsx'
 import { actorName, localized, readableMarkers, reasonLabel, valueLabel } from './text.ts'
-import { ActionLink, ConfirmButton, LabelValue, SessionButton, StageMark, When } from './widgets.tsx'
+import { ActionLink, ConfirmButton, HarnessBadge, LabelValue, RetryButton, SessionButton, StageMark, When } from './widgets.tsx'
 
 export function TicketLine({ ticket, question, onChanged, context }: {
   ticket: TicketRow; question?: boolean; onChanged?: () => Promise<void>; context?: boolean
@@ -22,6 +22,7 @@ export function TicketLine({ ticket, question, onChanged, context }: {
         id: ticket.id })}>{ticket.title}</button></div>
       <div className="dt-row-meta dt-ticket-meta">
         {ticket.threads.map(thread => <ThreadChip key={thread.key} thread={thread} />)}
+        <HarnessBadge harness={ticket.harness} />
         {ticket.worktreeCleanup && <Tag tone="quiet">{ticket.worktreeCleanup.cleaned.length === ticket.worktreeCleanup.total
           ? t('worktreeCleaned') : t('worktreePartlyCleaned', { cleaned: ticket.worktreeCleanup.cleaned.length, total: ticket.worktreeCleanup.total })}</Tag>}
         {context && <ContextTag />}
@@ -33,9 +34,7 @@ export function TicketLine({ ticket, question, onChanged, context }: {
       <div className="dt-ticket-actions">{onChanged && <>
         {answer && <ActionLink href={answer.url} icon="message">{t('answerIn', { source: valueLabel(t, 'source',
           answer.source) })}</ActionLink>}
-        {ticket.actions.retry && <ConfirmButton variant="outline" icon="refresh" label={t('retry')} title={t('retryTitle')}
-          message={t('retryConfirm', { title: ticket.title })}
-          onConfirm={() => after(call('POST tickets/:id/retry', { id: ticket.id }))} />}
+        {ticket.actions.retry && <RetryButton ticket={ticket} onRetried={onChanged} />}
         {ticket.actions.retry && ticket.sessionId && <SessionButton variant="outline" sessionId={ticket.sessionId} />}
         {ticket.actions.stop && <ConfirmButton variant="outline" icon="stop" label={t('stop')} title={t('stopConfirmTitle')}
           message={t('stopConfirm', { title: ticket.title })}

@@ -367,3 +367,68 @@ it('keeps cleanup available and shows progress for partially cleaned worktrees',
   expect(text()).toContain('worktree 已清理 1/2')
   expect([...document.querySelectorAll('button')].some(button => button.textContent === zh.cleanupWorktrees)).toBe(true)
 })
+
+it('shows the Harness badge on Ticket rows, Ticket details, and Assignments history, and allows switching Harness on retry', async () => {
+  server.harnesses = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'codex', label: 'Codex' }, { id: 'claude-code', label: 'Claude Code' }]
+  server.harnessLoads = { codex: { running: 2, queued: 0, throttled: 0, waiting: 0, recent: 0, score: 6 } }
+  server.tickets.open = [ticketSummary({ id: 't1', harness: 'codex', actions: { retry: true, stop: true } }, { stage: 'person', action: 'failed' })]
+  server.ticketDetails.t1 = {
+    ...server.ticketDetails.t1!,
+    harness: 'codex',
+    stage: 'person',
+    action: 'failed',
+    actions: { retry: true, stop: true },
+    sessionId: 'worker-t1--2',
+    assignments: [
+      { id: 'a1', state: 'ended', harness: 'dsh', ref: 'worker-t1', createdAt: '2026-09-22T00:00:00Z',
+        startedAt: '2026-09-22T00:01:00Z', endedAt: '2026-09-22T00:05:00Z', endedReason: 'retried',
+        report: { state: 'failed', summary: 'first failed', at: '2026-09-22T00:04:00Z' } },
+      { id: 'a2', state: 'running', harness: 'codex', ref: 'worker-t1--2', createdAt: '2026-09-22T00:05:00Z',
+        startedAt: '2026-09-22T00:06:00Z',
+        report: { state: 'failed', summary: 'second failed', at: '2026-09-22T00:07:00Z' } },
+    ],
+  }
+  await mount()
+  await click(zh['tab.execution'])
+  expect(all('.dt-harness-badge').map(badge => badge.textContent)).toEqual(['Codex'])
+  await click('修复回归')
+  expect(document.querySelector('.dt-status-line .dt-harness-badge')?.textContent).toBe('Codex')
+  expect(all('.dt-details .dt-harness-badge').map(badge => badge.textContent)).toEqual(['Codex', 'DSH 原生'])
+
+  // Open Retry modal: current Harness is pre-selected, live load badge appears, switching Harness shows hint and submits new Harness.
+  await click(zh.retry)
+  const radios = () => all('[role="dialog"] [role="radio"]')
+  expect(radios().find(item => item.textContent?.includes('Codex'))?.getAttribute('aria-checked')).toBe('true')
+  expect(radios().find(item => item.textContent?.includes('Codex'))?.textContent).toContain('忙 2')
+  expect(radios().find(item => item.textContent?.includes('Codex'))?.textContent).toContain(zh.retryHarnessCurrent)
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(zh.retryHarnessSwitchHint)
+  await click(radios().find(item => item.textContent?.includes('Claude Code'))!)
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(zh.retryHarnessSwitchHint)
+  await click(zh.confirm)
+  expect(server.requests.find(request => request.path === 'tickets/t1/retry')).toMatchObject({
+    method: 'POST', body: { harness: 'claude-code' },
+  })
+  expect(document.querySelector('.dt-status-line .dt-harness-badge')?.textContent).toBe('Claude Code')
+})
+
+it('marks an unavailable Ticket Harness disabled in the retry modal and selects an available Harness', async () => {
+  server.harnesses = [{ id: 'dsh', label: 'DSH 原生' }, { id: 'claude-code', label: 'Claude Code' }]
+  server.ticketDetails.t1 = {
+    ...server.ticketDetails.t1!,
+    harness: 'codex',
+    stage: 'person',
+    action: 'failed',
+    actions: { retry: true, stop: true },
+  }
+  at({ page: 'execution', id: 't1' })
+  await mount()
+  await click(zh.retry)
+  const radios = all('[role="dialog"] [role="radio"]')
+  const unavailable = radios.find(item => item.textContent?.includes('Codex（不可用）')) as HTMLButtonElement | undefined
+  expect(unavailable?.disabled).toBe(true)
+  expect(radios.find(item => item.textContent?.includes('DSH 原生'))?.getAttribute('aria-checked')).toBe('true')
+  await click(zh.confirm)
+  expect(server.requests.find(request => request.path === 'tickets/t1/retry')).toMatchObject({
+    method: 'POST', body: { harness: 'dsh' },
+  })
+})

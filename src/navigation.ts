@@ -22,6 +22,10 @@ export async function openKnownSession(sessions: Pick<ISessions, 'list' | 'refre
   return true
 }
 
-/** Returns the ticket ID of an executor Session, or undefined for unrelated Sessions. */
-export const ticketOfSession = (sessionId: string): string | undefined => sessionId.startsWith('worker-')
-  ? sessionId.slice('worker-'.length) || undefined : undefined
+/** Returns the ticket ID of an executor Session (`worker-<ticketId>` or `worker-<ticketId>--<n>`), or undefined for unrelated Sessions. */
+export const ticketOfSession = (sessionId: string): string | undefined => {
+  if (!sessionId.startsWith('worker-')) return undefined
+  const rest = sessionId.slice('worker-'.length)
+  const split = rest.indexOf('--')
+  return (split < 0 ? rest : rest.slice(0, split)) || undefined
+}

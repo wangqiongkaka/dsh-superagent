@@ -236,6 +236,10 @@ export interface Assignment {
    * into a step before, the worker read.
    */
   idleAt?: string
+  /** Harness this Assignment runs on when recorded explicitly; falls back to `ticket.execution.harness` (or `'dsh'`). */
+  harness?: string
+  /** Worker Session ID this Assignment runs in when switched from the ticket's default `worker-<ticketId>` session. */
+  sessionId?: string
 }
 
 export type TicketInput =
@@ -324,7 +328,7 @@ export interface Ticket {
  * Thread closed; the ticket then ends unless its work has not finished (see `Tickets.unfinished`).
  */
 export interface Follow { thread: string; own: boolean; closed?: { at: string; outcome: 'merged' | 'closed' } }
-export interface Execution { name: string; directory: string; assignment: string; harness?: string; repositories?: { id: string; provider: 'github' | 'gitlab'; url: string; cli: string; worktree?: { base: string; directory: string; initialize?: boolean; cleanedAt?: string } }[]; prepared?: boolean; primaryRepository?: string; projectsLinked?: boolean }
+export interface Execution { name: string; directory: string; assignment: string; harness?: string; sessionId?: string; repositories?: { id: string; provider: 'github' | 'gitlab'; url: string; cli: string; worktree?: { base: string; directory: string; initialize?: boolean; cleanedAt?: string } }[]; prepared?: boolean; primaryRepository?: string; projectsLinked?: boolean }
 
 /** Whether a ticket is open: it has not ended. */
 export const liveTicket = (ticket: Pick<Ticket, 'ended'>): boolean => !ticket.ended
