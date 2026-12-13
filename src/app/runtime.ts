@@ -20,6 +20,7 @@ import { SourceRegistry } from '../sources/registry.ts'
 import { Commands } from '../infra/commands.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import { environmentOf, ticketEnvironment, type Variable } from './execution-environment.ts'
+import { modelCatalog } from './model-catalog.ts'
 import type { SetupProblem } from '../setup.ts'
 import { DshExecutor, sourceTrigger, ticketSessionIds, triggerMessage, workerSessionId } from '../executor/dsh.ts'
 import { ticketCard } from './cards.ts'
@@ -281,7 +282,7 @@ export class Runtime extends Service implements SourceHost {
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => modelCatalog(this.ctx),
       rebuildMaster: id => this.rebuildMaster(id) }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */

@@ -114,9 +114,9 @@ it('syncs the live main Session model when eval.model changes without touching t
   await settings.save('eval', { ...store.settings().eval, model: next }, store.blockRevision('eval'), 'panel')
   expect(master.session.append).toHaveBeenCalledWith('model/selection', next)
   expect(h.controller.selectModel).not.toHaveBeenCalled()
-  // Clearing eval.model to null switches the main Session back to the current DSH default from modelCatalog.
+  // Clearing eval.model to null switches the main Session back to the current DSH default.
   master.session.append.mockClear()
-  Object.assign(h.controller, { modelCatalog: vi.fn(async () => ({ default: { provider: 'deepseek', model: 'v4-flash' }, groups: [] })) })
+  h.ctx.reflect.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'deepseek', model: 'v4-flash' }) })
   await settings.save('eval', { ...store.settings().eval, model: null }, store.blockRevision('eval'), 'panel')
   expect(master.session.append).toHaveBeenCalledWith('model/selection', { provider: 'deepseek', model: 'v4-flash' })
   expect(h.controller.selectModel).not.toHaveBeenCalled()

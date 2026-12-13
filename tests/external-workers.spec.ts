@@ -190,7 +190,7 @@ it('rejects ended worker turns before a late provider while leaving live turns a
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '修复回归'))
   const agent = h.ctx.agents.get(SessionId(sessionId))!
   const turn = () => Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
-    agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal,
+    agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' },
   }, async () => ({ kind: 'enter', messages: [] })))
   await turn()
   expect(provider).toHaveBeenCalledTimes(1)
@@ -226,7 +226,7 @@ it('lets a worker finish its own post-report step after ending a ticket, while s
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '排查原因'))
   const agent = h.ctx.agents.get(SessionId(sessionId))!
   const step = (stepNum: number, messages: unknown[] = []) => Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
-    agent, messages: messages as never, turn: 1, step: stepNum, signal: new AbortController().signal,
+    agent, messages: messages as never, turn: 1, step: stepNum, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' },
   }, async () => ({ kind: 'enter', messages: [] })))
   h.runtime.engine.report(ticket.id, { state: 'ready', summary: '排查完成', publicReply: '排查完成' })
   expect(h.runtime.store.tickets.get(ticket.id)?.ended).toMatchObject({ by: 'executor', outcome: 'completed' })
@@ -240,7 +240,7 @@ it('lets a worker finish its own post-report step after ending a ticket, while s
   const secondAgent = h.ctx.agents.get(SessionId(second.sessionId))!
   h.runtime.engine.stopTicket(second.ticket.id)
   await expect(Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
-    agent: secondAgent, messages: [], turn: 1, step: 2, signal: new AbortController().signal,
+    agent: secondAgent, messages: [], turn: 1, step: 2, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' },
   }, async () => ({ kind: 'enter', messages: [] })))).rejects.toThrow('该工单已结束，原会话仅供查看')
 })
 
@@ -354,7 +354,7 @@ it('switches Harness on retry in a fresh Session on the same workspace, preserve
   const oldAgent = h.ctx.agents.get(SessionId(sessionId))!
   const newAgent = h.ctx.agents.get(SessionId(secondSession))!
   const preStep = (agent: typeof oldAgent) => Promise.resolve().then(() => h!.ctx.waterfall('agent/pre-step', {
-    agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal,
+    agent, messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: { provider: 'p', model: 'm' },
   }, async () => ({ kind: 'enter', messages: [] })))
   await expect(preStep(oldAgent)).rejects.toThrow('该工单已切换到新的执行会话，原会话仅供查看')
   await expect(preStep(newAgent)).resolves.toEqual({ kind: 'enter', messages: [] })
