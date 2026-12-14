@@ -87,23 +87,34 @@ function closePull(ctx: SourceContext, pr: Pull): void {
  * opened, else the last one it followed). The notice language follows the ticket's source request: Chinese when it contains
  * Han characters and no kana, otherwise English.
  */
-export function pullEndNotices(ticket: Ticket, request: string, repository: string): OutboundMessage[] {
+export function pullEndNotices(ticket: Ticket, request: string, repository: string,
+  receipt?: (id: string) => OutboundMessage | undefined): OutboundMessage[] {
   const outcome = ticket.ended?.outcome
   const forge = (ticket.follows ?? []).filter(item => item.closed && item.thread.startsWith('git:'))
   if ((outcome === 'merged' || outcome === 'closed') && forge.length) {
     const chinese = /\p{Script=Han}/u.test(request) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(request)
-    const links = forge.map(follow => {
+    const links = forge.flatMap(follow => {
       const match = /^git:([^:]+):pull:(\d+)$/.exec(follow.thread)
       const repo = ticket.execution?.repositories?.find(item => match?.[1] === `${item.id}-${key(item.url).slice(0, 12)}`)
-      if (!repo || !match) return undefined
+      if (!repo || !match) return []
       const url = `${repo.url}/${repo.provider === 'gitlab' ? '-/merge_requests' : 'pull'}/${match[2]}`
       const status = follow.closed!.outcome === 'merged' ? (chinese ? '已合并' : 'merged') : (chinese ? '已关闭（未合并）' : 'closed without merging')
-      return `[${repo.id} #${match[2]}](${url}) ${status}`
-    }).filter(Boolean)
-    if (links.length) return ticket.channels.filter(channel => channel.source !== 'git' && channel.source !== SOURCE).map(channel => ({
-      id: key('forge-terminal', ticket.id, channel.source, JSON.stringify(channel.address), ticket.ended!.at), channel,
-      text: links.join('\n'), kind: 'notice', ticketId: ticket.id,
-    }))
+      const { at, outcome } = follow.closed!
+      return [{ text: `[${repo.id} #${match[2]}](${url}) ${status}`, at, event: key(follow.thread, outcome, at) }]
+    })
+    if (links.length) {
+      const text = links.map(link => link.text).join('\n')
+      const events = links.map(link => link.event).sort()
+      // Older receipts used the ticket end time, either the last PR close or a later worker report.
+      const latest = links.map(link => link.at).sort().at(-1)!
+      const ends = [latest, ...ticket.assignments.flatMap(a => a.endedAt && a.endedAt > latest ? [a.endedAt] : [])]
+      return ticket.channels.flatMap(channel => {
+        if (channel.source === 'git' || channel.source === SOURCE) return []
+        const target = ['forge-terminal', ticket.id, channel.source, JSON.stringify(channel.address)]
+        if (receipt && ends.some(at => receipt(key(...target, at))?.text === text)) return []
+        return [{ id: key(...target, ...events), channel, text, kind: 'notice', ticketId: ticket.id }]
+      })
+    }
   }
   const follows = (ticket.follows ?? []).filter(item => item.closed && pullNumber(item.thread) !== undefined)
   const latest = (items: Follow[]) => items.sort((a, b) => b.closed!.at.localeCompare(a.closed!.at))[0]

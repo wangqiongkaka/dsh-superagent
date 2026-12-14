@@ -4,12 +4,13 @@ import { RepositorySchema, RepositoryListSchema, availableRepositories, selectRe
 import { SettingsSchema } from '../src/policy.ts'
 import { feishu, startRuntime } from './fixtures/host.ts'
 import { forgeThread, gitKind } from '../src/sources/git.ts'
+import { pullEndNotices } from '../src/sources/github-pull.ts'
 import { ForgeApi, type ForgeTopic } from '../src/sources/forge-api.ts'
 import { ticketEnvironment } from '../src/app/execution-environment.ts'
 import { workerGitConfig } from '../src/infra/environment.ts'
 import { SourceRegistry } from '../src/sources/registry.ts'
 import { testDeployment } from './fixtures/deployment.ts'
-import type { Ticket } from '../src/core/index.ts'
+import { key, type Ticket } from '../src/core/index.ts'
 
 const first = { id: 'frontend', provider: 'github' as const, url: 'https://github.com/acme/frontend', cli: '/bin/false' }
 const second = { id: 'backend', provider: 'gitlab' as const, url: 'https://gitlab.local/team/subgroup/backend', cli: '/bin/false' }
@@ -58,6 +59,35 @@ describe('repository bindings', () => {
       expect(host.runtime.store.tickets.get(ticket.id)!.ended).toBeUndefined()
       source.tickets.threadClosed({ source: 'git', id: forgeThread(backend, 'pull', 1) }, 'merged', closedAt)
       expect(host.runtime.store.tickets.get(ticket.id)!.ended?.outcome).toBe('merged')
+    } finally { await host.stop() }
+  })
+  it('deduplicates resumed Git notices by PR event, including receipts from before the upgrade', async () => {
+    const host = await startRuntime()
+    try {
+      const { ticket } = await host.acceptedTicket(feishu('1', '修复布局'))
+      const repo = ticket.execution!.repositories![0]!
+      const at = '2026-12-14T04:28:08.000Z', later = '2026-12-14T06:14:10.404Z'
+      const follow = { thread: `git:${forgeThread(repo, 'pull', 2)}`, own: true, closed: { at, outcome: 'merged' as const } }
+      ticket.follows = [follow]
+      ticket.ended = { by: 'executor', outcome: 'merged', at }
+      const notices = () => pullEndNotices(ticket, '修复布局', '', host.runtime.store.receipts.get)
+      const initial = notices()[0]!
+      expect(initial.text).toContain('#2')
+      ticket.ended.at = later
+      expect(notices()).toEqual([initial])
+      const receipts = host.runtime.store.receipts
+      expect(receipts.add(initial)).toBe(true)
+      expect(receipts.add(notices()[0]!)).toBe(false)
+      const { channel } = initial
+      const delayed = '2026-12-14T04:30:00.000Z'
+      ticket.assignments[0]!.endedAt = delayed
+      const legacy = { ...initial, id: key('forge-terminal', ticket.id, channel.source, JSON.stringify(channel.address), delayed) }
+      receipts.settle(legacy, 'sent')
+      expect(notices()).toEqual([])
+      ticket.follows = [{ ...follow, thread: `git:${forgeThread(repo, 'pull', 3)}` }]
+      expect(notices()[0]!.id).not.toBe(initial.id)
+      ticket.follows = [{ ...follow, closed: { at: later, outcome: 'merged' } }]
+      expect(notices()[0]!.id).not.toBe(initial.id)
     } finally { await host.stop() }
   })
   it('normalizes clone URLs and rejects embedded credentials and invalid projects', () => {
