@@ -91,7 +91,7 @@ export const gitKind: SourceKind<GitConfig> = {
     link: address => ({ url: address.url ?? '', label: { zh: '查看仓库消息', en: 'Open repository message' } }),
   },
   threadContext: {
-    messageId: trigger => trigger.meta.commentId ? `note:${trigger.meta.commentId}` : 'root',
+    messageId: trigger => trigger.meta.commentId ? `${trigger.meta.reviewKind ?? 'note'}:${trigger.meta.commentId}` : 'root',
     async read(commands, trigger, part, next) {
       if (trigger.meta.ci) return { body: { text: trigger.text }, messages: [{ id: 'root', from: '', at: trigger.at, text: trigger.text }] }
       const ref = refSchema.parse({ ...trigger.meta, kind: trigger.meta.topicKind ?? trigger.meta.kind })
@@ -102,6 +102,9 @@ export const gitKind: SourceKind<GitConfig> = {
       const page = next === undefined ? 1 : z.coerce.number().int().min(1).parse(next)
       const comments = await api.commentPage(topic, page)
       const messages = [...(page === 1 ? [root] : []), ...comments.map(note => ({ id: `note:${note.id}`, from: actorId(api.repository, note.author), at: note.updated, text: note.text, url: note.url, ...(note.bot ? { bot: true as const } : {}) }))]
+      // The PR conversation endpoint omits both review summaries and inline comments.
+      if (page === 1 && trigger.meta.reviewKind) messages.push({ id: this.messageId(trigger), from: trigger.actor.id,
+        at: trigger.at, text: trigger.text, url: trigger.url ?? topic.url, ...(!trigger.human ? { bot: true as const } : {}) })
       return { body: { title: topic.title, messages }, messages, ...(comments.length === 50 ? { next: String(page + 1) } : {}) }
     },
   },
@@ -178,13 +181,15 @@ export async function pollRepository(ctx: SourceContext, repo: ResolvedRepositor
     }
     if (topic.created >= since && topic.author !== repo.login && (base.addressed || config[observeField[topic.kind]])) await ctx.receive(base)
     for (const note of await api.comments(topic)) {
-      if (note.system || note.author === repo.login || note.updated < since) continue
+      if (note.system || (!note.reviewKind && note.author === repo.login) || note.updated < since) continue
       const addressed = mentions(note.text, repo.login)
       if (!subscribed && !addressed && !config.observeComments) continue
       const { addressed: _addressed, ...unaddressed } = base
       await ctx.receive({ ...unaddressed, id: key('git', base.threads[0]!.id, note.url, String(note.id), note.updated),
-        actor: { source: 'git', id: actorId(repo, note.author) }, human: !note.bot, at: note.updated, text: note.text, url: note.url,
-        ...(addressed ? { addressed: 'mention' } : {}), meta: { ...base.meta, kind: 'comment', topicKind: topic.kind, commentId: note.id } })
+        actor: { source: 'git', id: actorId(repo, note.author) }, human: !note.bot, at: note.updated,
+        text: note.place ? `${note.place}\n\n${note.text}` : note.text, url: note.url,
+        ...(addressed ? { addressed: 'mention' } : {}), meta: { ...base.meta, kind: 'comment', topicKind: topic.kind, commentId: note.id,
+          ...(note.reviewKind ? { reviewKind: note.reviewKind } : {}) } })
     }
     ctx.threads.describe(`git:${base.threads[0]!.id}`, { label: `${repo.id} ${topic.kind === 'pull' ? 'PR/MR' : 'Issue'} #${topic.number}: ${topic.title}`, url: topic.url })
   }

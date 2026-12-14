@@ -2,13 +2,17 @@ import { z } from 'zod'
 import type { Commands } from '../infra/commands.ts'
 import { key } from '../core/index.ts'
 import type { ResolvedRepository } from '../repositories.ts'
+import { CommentSchema, commentText, isHumanLogin, reviewPlace } from './github-trigger.ts'
 
 export type TopicKind = 'issue' | 'pull'
 export interface ForgeTopic {
   number: number; kind: TopicKind; title: string; text: string; author: string; bot: boolean; url: string
   created: string; updated: string; state: 'open' | 'closed' | 'merged'; branch?: string; sameProject?: boolean; closedAt?: string; sha?: string
 }
-export interface ForgeComment { id: number; text: string; author: string; bot: boolean; created: string; updated: string; url: string; system: boolean }
+export interface ForgeComment {
+  id: number; text: string; author: string; bot: boolean; created: string; updated: string; url: string; system: boolean
+  reviewKind?: 'review' | 'inline'; place?: string
+}
 const GhUser = z.object({ login: z.string(), type: z.string().optional() }).nullable()
 const GlUser = z.object({ username: z.string(), bot: z.boolean().optional() })
 const GhTopic = z.object({ number: z.number().int().positive(), title: z.string(), body: z.string().nullish(), user: GhUser,
@@ -20,6 +24,8 @@ const GlTopic = z.object({ iid: z.number().int().positive(), title: z.string(), 
   source_branch: z.string().optional(), source_project_id: z.number().nullable().optional(), target_project_id: z.number().optional(),
   merged_at: z.string().nullish(), closed_at: z.string().nullish() })
 const GhComment = z.object({ id: z.number(), body: z.string().nullish(), user: GhUser, created_at: z.string(), updated_at: z.string(), html_url: z.string() })
+const GhReview = CommentSchema.extend({ state: z.string(), html_url: z.string() })
+const GhInline = CommentSchema.extend({ pull_request_review_id: z.number().nullish(), created_at: z.string(), updated_at: z.string(), html_url: z.string() })
 const GlComment = z.object({ id: z.number(), body: z.string(), author: GlUser, created_at: z.string(), updated_at: z.string(), system: z.boolean().default(false) })
 
 /** Repository-scoped GitHub and GitLab API operations with validated responses and bounded pagination. */
@@ -85,15 +91,40 @@ export class ForgeApi {
     return { id: note.id, text: note.body ?? '', author: note.user?.login ?? 'ghost', bot: note.user?.type === 'Bot',
       created: note.created_at, updated: note.updated_at, url: note.html_url, system: false }
   }
-  async comments(topic: ForgeTopic): Promise<ForgeComment[]> {
+  private async conversation(topic: ForgeTopic): Promise<ForgeComment[]> {
     const notes = await this.pages(this.commentsPath(topic.kind, topic.number))
-    if (!this.gitlab && topic.kind === 'pull') notes.push(...await this.pages(`pulls/${topic.number}/comments`))
     return notes.map(note => this.comment(note, topic))
+  }
+  async comments(topic: ForgeTopic): Promise<ForgeComment[]> {
+    const notes = await this.conversation(topic)
+    if (this.gitlab || topic.kind !== 'pull') return notes
+    const reviews = new Map<number, string | null>()
+    for (const value of await this.pages(`pulls/${topic.number}/reviews`)) {
+      const review = GhReview.parse(value)
+      const submitted = review.state === 'PENDING' ? null : review.submitted_at
+      reviews.set(review.id, submitted ?? null)
+      if (!submitted) continue
+      const text = commentText(review, 'review')
+      if (!text.trim()) continue
+      notes.push({ id: review.id, reviewKind: 'review', author: review.user.login, bot: !isHumanLogin(review.user),
+        text, created: submitted, updated: submitted, url: review.html_url, system: false })
+    }
+    for (const value of await this.pages(`pulls/${topic.number}/comments`)) {
+      const note = GhInline.parse(value)
+      const submitted = note.pull_request_review_id ? reviews.get(note.pull_request_review_id) : undefined
+      if (submitted === null) continue
+      // Inline drafts can predate the poll cursor by the time their review is submitted.
+      const updated = submitted && submitted > note.updated_at ? submitted : note.updated_at
+      notes.push({ id: note.id, reviewKind: 'inline', author: note.user.login, bot: !isHumanLogin(note.user),
+        text: note.body ?? '', ...(note.path ? { place: reviewPlace(note) } : {}),
+        created: note.created_at, updated, url: note.html_url, system: false })
+    }
+    return notes
   }
   async send(kind: TopicKind, number: number, id: string, text: string): Promise<void> {
     const marker = `<!-- dsh-superagent:${key(id)} -->`
     const topic = await this.read(kind, number)
-    const comments = await this.comments(topic)
+    const comments = await this.conversation(topic)
     if (comments.some(comment => comment.author === this.repository.login && comment.text.includes(marker))) return
     await this.request(this.commentsPath(kind, number), ['--method', 'POST', '-f', `body=${text}\n\n${marker}`])
   }

@@ -51,7 +51,7 @@ export function reviewPlace(comment: GithubComment): string {
   const hunk = (comment.diff_hunk ?? '').split('\n').slice(-3).join('\n')
   return [`${comment.path}${line != null ? `:${line}` : ''}`, hunk].filter(Boolean).join('\n')
 }
-function commentText(comment: GithubComment, kind: 'conversation' | 'inline' | 'review'): string {
+export function commentText(comment: GithubComment, kind: 'conversation' | 'inline' | 'review'): string {
   const decided = kind === 'review' && comment.state && comment.state !== 'COMMENTED'
   const decision = decided ? `${comment.state} review of commit ${comment.commit_id ?? 'unknown'}` : ''
   const place = kind === 'inline' && comment.path ? reviewPlace(comment) : ''
